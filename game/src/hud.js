@@ -1,0 +1,160 @@
+// The HUD: three meters (oxygen, glow, murk), the six beacon pips, score, clock and depth, the
+// aim prompt, a one-line toast and the block palette. All of it is plain DOM the game writes to
+// once a frame, plus the screen switch between the title, the dive, the pause and the two endings.
+import { BLOCKS, HOTBAR, RUN } from './config.js';
+
+const $ = (id) => document.getElementById(id);
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+export function createHud() {
+  const els = {
+    hud: $('hud'),
+    vignette: $('vignette'),
+    oxyMeter: $('oxy-meter'),
+    oxyFill: $('oxy-fill'),
+    oxyValue: $('oxy-value'),
+    glowMeter: $('glow-meter'),
+    glowFill: $('glow-fill'),
+    glowValue: $('glow-value'),
+    murkMeter: $('murk-meter'),
+    murkFill: $('murk-fill'),
+    murkValue: $('murk-value'),
+    beaconRow: $('beacon-row'),
+    beaconCount: $('beacon-count'),
+    score: $('score'),
+    time: $('time'),
+    depth: $('depth'),
+    crosshair: $('crosshair'),
+    prompt: $('prompt'),
+    toast: $('toast'),
+    hotbar: $('hotbar'),
+    title: $('screen-title'),
+    end: $('screen-end'),
+    pause: $('screen-pause'),
+    endWrap: $('end-wrap'),
+    endKicker: $('end-kicker'),
+    endTitle: $('end-title'),
+    endLine: $('end-line'),
+    endBeacons: $('end-beacons'),
+    endScore: $('end-score'),
+    endTime: $('end-time'),
+    endDepth: $('end-depth'),
+  };
+
+  // Six beacon pips, built once.
+  const pips = [];
+  for (let i = 0; i < RUN.beaconsToWin; i += 1) {
+    const pip = document.createElement('i');
+    pip.className = 'pip';
+    els.beaconRow.appendChild(pip);
+    pips.push(pip);
+  }
+
+  // The hotbar, built once from the palette.
+  const slots = HOTBAR.map((id, index) => {
+    const slot = document.createElement('div');
+    slot.className = 'slot';
+    const swatch = document.createElement('div');
+    swatch.className = 'swatch';
+    const [r, g, b] = BLOCKS[id].color;
+    swatch.style.background = `linear-gradient(160deg, rgb(${(r * 255) | 0},${(g * 255) | 0},${(b * 255) | 0}), rgb(${(r * 190) | 0},${(g * 190) | 0},${(b * 190) | 0}))`;
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = BLOCKS[id].name;
+    const count = document.createElement('div');
+    count.className = 'count';
+    count.textContent = '0';
+    slot.append(swatch, name, count);
+    slot.title = `${BLOCKS[id].name} · key ${index + 1}`;
+    els.hotbar.appendChild(slot);
+    return { slot, count };
+  });
+
+  let toastTimer = 0;
+  let lastSlot = -1;
+  let lastPrompt = null;
+  let lastPips = -1;
+
+  const formatTime = (seconds) => {
+    const s = Math.max(0, Math.floor(seconds));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  return {
+    /** 'title' | 'play' | 'pause' | 'win' | 'lose'. */
+    setScreen(name, data = null) {
+      els.title.classList.toggle('hidden', name !== 'title');
+      els.end.classList.toggle('hidden', name !== 'win' && name !== 'lose');
+      els.pause.classList.toggle('hidden', name !== 'pause');
+      els.hud.classList.toggle('off', name !== 'play' && name !== 'pause');
+      if (name === 'win' || name === 'lose') {
+        const won = name === 'win';
+        els.endWrap.classList.toggle('won', won);
+        els.endWrap.classList.toggle('lost', !won);
+        els.endKicker.textContent = won ? 'the reef answers' : 'dive over';
+        els.endTitle.textContent = won ? 'Six lights burning' : (data?.reason === 'murk' ? 'The murk took it' : 'Your air ran out');
+        els.endLine.textContent = data?.line ?? '';
+        els.endBeacons.textContent = `${data?.lit ?? 0} / ${RUN.beaconsToWin}`;
+        els.endScore.textContent = String(data?.score ?? 0);
+        els.endTime.textContent = formatTime(data?.time ?? 0);
+        els.endDepth.textContent = `${(data?.depth ?? 0).toFixed(0)} m`;
+      }
+    },
+
+    /** Write the run's numbers and pointers into the HUD. */
+    update(view) {
+      const oxy = clamp01(view.oxygen / RUN.oxygenMax);
+      const glow = clamp01(view.glow / RUN.glowMax);
+      const murk = clamp01(view.murk / RUN.murkMax);
+      els.oxyFill.style.width = `${oxy * 100}%`;
+      els.oxyFill.classList.toggle('low', oxy < 0.3);
+      els.oxyValue.textContent = String(Math.max(0, Math.round(view.oxygen)));
+      els.glowFill.style.width = `${glow * 100}%`;
+      els.glowValue.textContent = String(Math.max(0, Math.round(view.glow)));
+      els.murkFill.style.width = `${murk * 100}%`;
+      els.murkValue.textContent = String(Math.max(0, Math.round(view.murk)));
+      els.oxyMeter.classList.toggle('warn', oxy < 0.22);
+      els.murkMeter.classList.toggle('warn', murk > 0.78);
+
+      const danger = Math.max((1 - oxy / 0.35) * 0.9, Math.max(0, (murk - 0.55) / 0.45) * 0.85, 0);
+      els.vignette.style.opacity = String(clamp01(danger));
+      els.vignette.classList.toggle('hot', danger > 0.05);
+
+      els.beaconCount.textContent = `${view.lit} / ${RUN.beaconsToWin}`;
+      if (view.lit !== lastPips) {
+        lastPips = view.lit;
+        pips.forEach((pip, index) => pip.classList.toggle('lit', index < view.lit));
+      }
+      els.score.textContent = String(Math.round(view.score));
+      els.time.textContent = formatTime(view.time);
+      els.depth.textContent = `${Math.max(0, view.depth).toFixed(0)} m`;
+
+      if (view.slot !== lastSlot) {
+        lastSlot = view.slot;
+        slots.forEach((entry, index) => entry.slot.classList.toggle('active', index === view.slot));
+      }
+      HOTBAR.forEach((id, index) => {
+        const count = view.carrying[id] ?? 0;
+        slots[index].count.textContent = String(count);
+        slots[index].slot.classList.toggle('empty', count === 0);
+      });
+
+      if (view.prompt !== lastPrompt) {
+        lastPrompt = view.prompt;
+        els.prompt.innerHTML = view.prompt ?? '';
+        els.prompt.classList.toggle('on', Boolean(view.prompt));
+      }
+      els.prompt.classList.toggle('warn', Boolean(view.promptWarn));
+      els.crosshair.classList.toggle('aim', Boolean(view.aiming));
+    },
+
+    /** A one-line message above the hotbar. `ms` can be long for staged screenshots. */
+    toast(text, tone = 'good', ms = 2600) {
+      els.toast.innerHTML = text;
+      els.toast.classList.remove('good', 'bad');
+      els.toast.classList.add('on', tone);
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => els.toast.classList.remove('on'), ms);
+    },
+  };
+}

@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>REEFRISE — the reef that climbs</title>
+<style>
+  :root {
+    --abyss: #04161c;
+    --deep: #072b34;
+    --water: #0d4a55;
+    --sunlit: #3fb8ad;
+    --foam: #bdf4e4;
+    --coral: #ff7a5c;
+    --coral-dim: #a8443a;
+    --glow: #7dffe1;
+    --sand: #d9c48f;
+    --ink: #02090c;
+    --ui: "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--abyss); overflow: hidden; }
+  body { font-family: var(--ui); color: var(--foam); user-select: none; }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+
+  /* ---------------------------------------------------------------- HUD */
+  .hud { position: fixed; inset: 0; pointer-events: none; opacity: 1; transition: opacity .35s ease; }
+  .hud.off { opacity: 0; }
+  .hud.off .crosshair, .hud.off .hotbar, .hud.off .top-right { visibility: hidden; }
+
+  .vignette {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(ellipse at 50% 48%, rgba(0,0,0,0) 38%, rgba(0,10,14,.55) 100%),
+      radial-gradient(ellipse at 50% 50%, rgba(255,90,70,0) 45%, rgba(255,64,48,.55) 115%);
+    opacity: 0; transition: opacity .3s ease;
+  }
+  .vignette.hot { opacity: 1; }
+
+  .top-left { position: absolute; top: 22px; left: 24px; width: 246px; display: grid; gap: 9px; }
+  .meter {
+    padding: 7px 10px 8px;
+    background: linear-gradient(180deg, rgba(4,24,30,.72), rgba(3,16,21,.5));
+    border: 1px solid rgba(125,255,225,.18);
+    border-radius: 3px;
+    backdrop-filter: blur(3px);
+  }
+  .meter-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
+  .meter-head span { font-size: 9.5px; letter-spacing: .22em; color: rgba(189,244,228,.62); }
+  .meter-head b { font-size: 11px; font-weight: 600; letter-spacing: .06em; color: var(--foam); font-variant-numeric: tabular-nums; }
+  .track { height: 5px; border-radius: 4px; background: rgba(189,244,228,.1); overflow: hidden; }
+  .track i { display: block; height: 100%; width: 100%; border-radius: 4px; transition: width .12s linear, background .3s ease; }
+  #oxy-fill { background: linear-gradient(90deg, #1f9aa6, var(--glow)); }
+  #oxy-fill.low { background: linear-gradient(90deg, #b33a2c, var(--coral)); }
+  #glow-fill { background: linear-gradient(90deg, #2c8f7a, #d9fff5); box-shadow: 0 0 8px rgba(125,255,225,.45); }
+  #murk-fill { background: linear-gradient(90deg, #4a3a56, #9a5d86); }
+  .meter.warn { border-color: rgba(255,122,92,.55); animation: pulse 1.1s ease-in-out infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 14px rgba(255,90,70,.35); } }
+
+  .top-right { position: absolute; top: 22px; right: 24px; min-width: 186px; text-align: right; display: grid; gap: 6px; }
+  .beacon-row { display: flex; justify-content: flex-end; gap: 6px; margin-bottom: 4px; }
+  .pip {
+    width: 15px; height: 15px; border-radius: 50%; position: relative;
+    border: 1px solid rgba(125,255,225,.3);
+    background: radial-gradient(circle at 50% 45%, rgba(125,255,225,.08), rgba(4,22,28,.6));
+    transition: all .35s ease;
+  }
+  .pip.lit {
+    border-color: rgba(125,255,225,.9);
+    background: radial-gradient(circle at 50% 45%, #ecfffb, #4fe6c8 60%, #1d8d80);
+    box-shadow: 0 0 12px rgba(125,255,225,.75);
+  }
+  .stat { display: flex; justify-content: space-between; gap: 22px; align-items: baseline; }
+  .stat span { font-size: 9.5px; letter-spacing: .22em; color: rgba(189,244,228,.55); }
+  .stat b { font-size: 14px; font-weight: 600; letter-spacing: .06em; color: var(--foam); font-variant-numeric: tabular-nums; }
+  #beacon-count { color: var(--glow); }
+
+  .crosshair {
+    position: absolute; left: 50%; top: 50%; width: 22px; height: 22px;
+    transform: translate(-50%, -50%);
+  }
+  .crosshair::before, .crosshair::after {
+    content: ""; position: absolute; background: rgba(230,255,250,.82);
+    box-shadow: 0 0 4px rgba(0,0,0,.8);
+  }
+  .crosshair::before { left: 50%; top: 0; width: 1px; height: 100%; transform: translateX(-50%); }
+  .crosshair::after { top: 50%; left: 0; height: 1px; width: 100%; transform: translateY(-50%); }
+  .crosshair.aim::before, .crosshair.aim::after { background: var(--coral); }
+  .crosshair .dot {
+    position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; border-radius: 50%;
+    transform: translate(-50%,-50%); background: var(--foam); box-shadow: 0 0 6px rgba(0,0,0,.7);
+  }
+
+  .prompt {
+    position: absolute; left: 50%; top: calc(50% + 32px); transform: translateX(-50%);
+    padding: 6px 12px; border-radius: 3px;
+    background: rgba(3,18,24,.72); border: 1px solid rgba(125,255,225,.16);
+    font-size: 12px; letter-spacing: .07em; color: rgba(230,255,250,.9);
+    opacity: 0; transition: opacity .16s ease; white-space: nowrap;
+  }
+  .prompt.on { opacity: 1; }
+  .prompt kbd {
+    display: inline-block; padding: 1px 5px; margin-right: 6px; border-radius: 2px;
+    background: rgba(125,255,225,.14); border: 1px solid rgba(125,255,225,.3);
+    color: var(--glow); font-family: var(--ui); font-size: 11px; font-weight: 600;
+  }
+  .prompt.warn { border-color: rgba(255,122,92,.45); color: #ffd7cd; }
+
+  .toast {
+    position: absolute; left: 50%; bottom: 132px; transform: translate(-50%, 8px);
+    padding: 8px 16px; border-radius: 3px;
+    background: rgba(3,18,24,.82); border: 1px solid rgba(125,255,225,.22);
+    font-size: 12.5px; letter-spacing: .08em; color: var(--foam);
+    opacity: 0; transition: opacity .22s ease, transform .22s ease; white-space: nowrap;
+  }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+  .toast.good { border-color: rgba(125,255,225,.65); color: #eafffb; box-shadow: 0 0 22px rgba(125,255,225,.18); }
+  .toast.bad { border-color: rgba(255,122,92,.55); color: #ffd7cd; }
+
+  .hotbar { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); display: flex; gap: 6px; }
+  .slot {
+    width: 62px; padding: 7px 6px 6px; border-radius: 3px; text-align: center;
+    background: rgba(3,18,24,.72); border: 1px solid rgba(125,255,225,.14);
+    transition: border-color .15s ease, transform .15s ease, background .15s ease;
+  }
+  .slot.active { border-color: rgba(125,255,225,.85); background: rgba(9,44,50,.88); transform: translateY(-4px); box-shadow: 0 0 16px rgba(125,255,225,.16); }
+  .slot .swatch { width: 24px; height: 18px; margin: 0 auto 5px; border-radius: 2px; box-shadow: inset 0 -5px rgba(0,0,0,.28), inset 0 4px rgba(255,255,255,.16); }
+  .slot .name { font-size: 8px; letter-spacing: .1em; color: rgba(189,244,228,.62); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .slot .count { font-size: 12px; font-weight: 600; color: var(--foam); font-variant-numeric: tabular-nums; }
+  .slot .key { position: absolute; margin: -30px 0 0 -22px; font-size: 8px; color: rgba(189,244,228,.4); }
+  .slot.empty { opacity: .5; }
+
+  .hint {
+    position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%);
+    font-size: 9px; letter-spacing: .16em; color: rgba(189,244,228,.3); white-space: nowrap;
+  }
+
+  /* ------------------------------------------------------------- screens */
+  .screen {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background:
+      radial-gradient(ellipse at 50% 32%, rgba(13,74,85,.34), rgba(2,9,12,.78) 82%),
+      linear-gradient(180deg, rgba(4,22,28,.42), rgba(2,9,12,.7));
+    backdrop-filter: blur(1px);
+    transition: opacity .4s ease;
+    z-index: 10;
+  }
+  .screen.hidden { opacity: 0; pointer-events: none; visibility: hidden; }
+  .screen::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(180deg, rgba(125,255,225,.018) 0 1px, transparent 1px 3px);
+  }
+
+  .title-wrap { position: relative; width: min(760px, 88vw); text-align: center; padding: 12px; z-index: 1; }
+  .kicker { margin: 0 0 18px; font-size: 10.5px; letter-spacing: .42em; color: rgba(125,255,225,.62); text-transform: uppercase; }
+  h1 {
+    margin: 0; font-size: clamp(58px, 10vw, 108px); line-height: .88; font-weight: 700;
+    letter-spacing: .13em; color: var(--foam); text-indent: .13em;
+    text-shadow: 0 0 40px rgba(63,184,173,.32);
+  }
+  h1 span { color: var(--glow); display: block; }
+  .tag { margin: 22px 0 28px; font-size: 14.5px; letter-spacing: .12em; color: rgba(189,244,228,.78); }
+
+  .cta {
+    pointer-events: auto; appearance: none; cursor: pointer;
+    padding: 14px 54px; border-radius: 2px;
+    border: 1px solid rgba(125,255,225,.85);
+    background: linear-gradient(180deg, rgba(125,255,225,.16), rgba(125,255,225,.05));
+    color: #eafffb; font-family: var(--ui); font-size: 13px; font-weight: 600;
+    letter-spacing: .34em; text-transform: uppercase; text-indent: .34em;
+    transition: background .2s ease, box-shadow .2s ease, transform .1s ease;
+  }
+  .cta:hover { background: rgba(125,255,225,.24); box-shadow: 0 0 32px rgba(125,255,225,.28); }
+  .cta:active { transform: translateY(1px); }
+
+  .how {
+    margin: 34px auto 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px;
+    background: rgba(125,255,225,.1); border: 1px solid rgba(125,255,225,.1);
+  }
+  .how div { background: rgba(3,18,24,.78); padding: 11px 8px; }
+  .how kbd {
+    display: block; font-family: var(--ui); font-size: 11px; font-weight: 600;
+    letter-spacing: .08em; color: var(--foam); margin-bottom: 4px;
+  }
+  .how span { font-size: 9.5px; letter-spacing: .16em; text-transform: uppercase; color: rgba(189,244,228,.5); }
+
+  .rules { list-style: none; margin: 22px auto 0; padding: 0; display: grid; gap: 7px; max-width: 620px; }
+  .rules li { font-size: 11.5px; line-height: 1.5; color: rgba(189,244,228,.6); letter-spacing: .03em; }
+  .rules b { color: var(--glow); font-weight: 600; }
+
+  .end-wrap { position: relative; width: min(560px, 86vw); text-align: center; padding: 40px 36px; z-index: 1;
+    background: linear-gradient(180deg, rgba(4,26,32,.85), rgba(2,12,16,.92));
+    border: 1px solid rgba(125,255,225,.18); }
+  .end-wrap h2 { margin: 0 0 12px; font-size: clamp(32px, 5vw, 46px); letter-spacing: .14em; font-weight: 700; color: var(--foam); text-indent: .14em; }
+  .end-wrap.lost h2 { color: #ffb9a8; text-shadow: 0 0 34px rgba(255,90,70,.28); }
+  .end-wrap.won h2 { color: var(--glow); text-shadow: 0 0 40px rgba(125,255,225,.4); }
+  #end-line { margin: 0 0 24px; font-size: 12.5px; line-height: 1.6; letter-spacing: .05em; color: rgba(189,244,228,.66); min-height: 20px; }
+  .end-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 0 0 28px; background: rgba(125,255,225,.1); }
+  .end-stats div { background: rgba(3,18,24,.85); padding: 12px 6px; }
+  .end-stats span { display: block; font-size: 8.5px; letter-spacing: .2em; color: rgba(189,244,228,.42); margin-bottom: 6px; }
+  .end-stats b { font-size: 18px; font-weight: 600; letter-spacing: .04em; color: var(--foam); font-variant-numeric: tabular-nums; }
+  .tiny { margin: 12px 0 0; font-size: 9.5px; letter-spacing: .2em; color: rgba(189,244,228,.32); text-transform: uppercase; }
+
+  .pause-wrap { position: relative; text-align: center; z-index: 1; padding: 30px 46px; background: rgba(3,18,24,.9); border: 1px solid rgba(125,255,225,.2); }
+  .pause-wrap h2 { margin: 0 0 18px; letter-spacing: .3em; font-size: 22px; font-weight: 600; color: var(--foam); text-indent: .3em; }
+
+  #boot {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background: var(--abyss); color: var(--coral); font-size: 13px; letter-spacing: .1em;
+    text-align: center; padding: 30px; z-index: 50; line-height: 1.7;
+  }
+  #boot.show { display: flex; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="boot"></div>
+
+<div class="hud off" id="hud">
+  <div class="vignette" id="vignette"></div>
+
+  <div class="top-left">
+    <div class="meter" id="oxy-meter">
+      <div class="meter-head"><span>OXYGEN</span><b id="oxy-value">100</b></div>
+      <div class="track"><i id="oxy-fill"></i></div>
+    </div>
+    <div class="meter" id="glow-meter">
+      <div class="meter-head"><span>GLOW</span><b id="glow-value">55</b></div>
+      <div class="track"><i id="glow-fill"></i></div>
+    </div>
+    <div class="meter" id="murk-meter">
+      <div class="meter-head"><span>MURK</span><b id="murk-value">6</b></div>
+      <div class="track"><i id="murk-fill"></i></div>
+    </div>
+  </div>
+
+  <div class="top-right">
+    <div class="beacon-row" id="beacon-row"></div>
+    <div class="stat"><span>BEACONS</span><b id="beacon-count">0 / 6</b></div>
+    <div class="stat"><span>SCORE</span><b id="score">0</b></div>
+    <div class="stat"><span>TIME</span><b id="time">0:00</b></div>
+    <div class="stat"><span>DEPTH</span><b id="depth">0 m</b></div>
+  </div>
+
+  <div class="crosshair" id="crosshair"><span class="dot"></span></div>
+  <div class="prompt" id="prompt"></div>
+  <div class="toast" id="toast"></div>
+  <div class="hotbar" id="hotbar"></div>
+  <div class="hint">WASD swim · SPACE rise · SHIFT sink · LMB dig · RMB place · E beacon · 1–6 blocks · M mute · R restart</div>
+</div>
+
+<div class="screen" id="screen-title">
+  <div class="title-wrap">
+    <p class="kicker">a sunken atoll &middot; six dead beacons</p>
+    <h1>REEF<span>RISE</span></h1>
+    <p class="tag">Build on the seabed. Everything else floats away.</p>
+    <button class="cta" id="play">Play</button>
+
+    <div class="how">
+      <div><kbd>W A S D</kbd><span>swim</span></div>
+      <div><kbd>MOUSE</kbd><span>look</span></div>
+      <div><kbd>SPACE / SHIFT</kbd><span>rise / sink</span></div>
+      <div><kbd>LMB / RMB</kbd><span>dig / place</span></div>
+      <div><kbd>1 – 6</kbd><span>pick block</span></div>
+      <div><kbd>E</kbd><span>light beacon</span></div>
+      <div><kbd>M</kbd><span>sound</span></div>
+      <div><kbd>R</kbd><span>restart</span></div>
+    </div>
+
+    <ul class="rules">
+      <li>Light all <b>six beacons</b> before your oxygen runs out or the murk swallows the atoll.</li>
+      <li>A placed block holds only while it touches the seabed, the reef wall or keelstone — break that link and it drifts up.</li>
+      <li>Breathe at the <b>oxygen vents</b>, mine <b>glow coral</b> for the light a beacon drinks.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="screen hidden" id="screen-end">
+  <div class="end-wrap" id="end-wrap">
+    <p class="kicker" id="end-kicker">dive over</p>
+    <h2 id="end-title">The murk took it</h2>
+    <p id="end-line"></p>
+    <div class="end-stats">
+      <div><span>BEACONS</span><b id="end-beacons">0 / 6</b></div>
+      <div><span>SCORE</span><b id="end-score">0</b></div>
+      <div><span>TIME</span><b id="end-time">0:00</b></div>
+      <div><span>DEEPEST</span><b id="end-depth">0 m</b></div>
+    </div>
+    <button class="cta" id="again">Dive again</button>
+    <p class="tiny">or press R</p>
+  </div>
+</div>
+
+<div class="screen hidden" id="screen-pause">
+  <div class="pause-wrap">
+    <h2>PAUSED</h2>
+    <button class="cta" id="resume">Resume</button>
+    <p class="tiny">or press P</p>
+  </div>
+</div>
+
+<script type="module" src="./src/game.js"></script>
+</body>
+</html>

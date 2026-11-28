@@ -1,0 +1,441 @@
+// The sunken atoll: one Uint8Array of blocks, its seeded generation (a ring of reef around a deep
+// lagoon, six beacon daises, glow-crystal outcrops and oxygen vents), the block edits the swimmer
+// makes, a voxel raycast for the crosshair, and the twist's engine: every placed block is tested for
+// a face-connected path to something that holds (seabed, reef wall or a keelstone block), and an
+// unheld one rises one block at a time until it floats at the surface.
+import {
+  AIR, BASALT, BLOCKS, CORAL, DARK, GLOW, KELP, LIFE, REEF, RUN, SAND, SHELL, WORLD,
+} from './config.js';
+import { fbm2 } from './random.js';
+
+const { w: W, h: H, d: D, water: SEA } = WORLD;
+const SIZE = W * H * D;
+
+const indexOf = (x, y, z) => (y * D + z) * W + x;
+const xOf = (i) => i % W;
+const zOf = (i) => Math.floor(i / W) % D;
+const yOf = (i) => Math.floor(i / (W * D));
+
+export function createWorld(random, seed = 1) {
+  const cells = new Uint8Array(SIZE);
+  const heights = new Int16Array(W * D);
+  const placed = new Map(); // block index -> { id, anchored, floating }
+  const beacons = [];
+  const vents = [];
+  const listeners = [];
+  const state = { floatClock: 0, floating: 0, lifts: 0, dirty: null };
+
+  const inside = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < W && y < H && z < D;
+  const get = (x, y, z) => (inside(x, y, z) ? cells[indexOf(x, y, z)] : DARK);
+  const set = (x, y, z, id) => {
+    if (inside(x, y, z)) cells[indexOf(x, y, z)] = id;
+  };
+  const solidId = (id) => BLOCKS[id].solid;
+  const solid = (x, y, z) => BLOCKS[get(x, y, z)].solid;
+  const isWater = (x, y, z) => y <= SEA && !solid(x, y, z);
+
+  /** Subscribe to cell edits: the renderer rebuilds the chunks that changed. */
+  function onChange(fn) {
+    listeners.push(fn);
+  }
+
+  function touch(x, y, z) {
+    for (const fn of listeners) fn(x, y, z);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Generation
+
+  function heightAt(x, z) {
+    return heights[z * W + x];
+  }
+
+  function generate() {
+    cells.fill(AIR);
+    placed.clear();
+    beacons.length = 0;
+    vents.length = 0;
+    state.floatClock = 0;
+    state.floating = 0;
+    state.lifts = 0;
+
+    for (let z = 0; z < D; z += 1) {
+      for (let x = 0; x < W; x += 1) {
+        const r = Math.hypot(x - W / 2, z - D / 2);
+        const broad = fbm2(x * 0.045, z * 0.045, seed, 4);
+        const fine = fbm2(x * 0.16 + 31, z * 0.16 - 17, seed + 91, 2);
+        // A reef ring around a deep, calm lagoon; the rim falls away to open seabed.
+        const ring = Math.min(1, Math.max(0, (r - 25) / 11));
+        const rim = r > 39 ? Math.max(0, 1 - (r - 39) / 10) : 1;
+        let floor = 6 + broad * 5;
+        floor += Math.pow(ring, 1.6) * (12 + fine * 18) * rim;
+        if (r > 41) floor = Math.max(3, floor - (r - 41) * 1.3);
+        floor = Math.round(Math.max(3, Math.min(33, floor)));
+        heights[z * W + x] = floor;
+
+        for (let y = 0; y <= floor; y += 1) {
+          let id = REEF;
+          if (y === 0) id = DARK;
+          else if (y < floor - 5) id = fbm2(x * 0.11 + y * 0.07, z * 0.11 - y * 0.05, seed + 7, 2) > 0.63 ? BASALT : REEF;
+          else if (y >= floor - 1) id = broad > 0.42 ? SAND : REEF;
+          if (id === SAND && fine > 0.82) id = SHELL;
+          set(x, y, z, id);
+        }
+        // Coral crust on the sunlit ring, and the odd basalt seam on the lagoon floor.
+        if (ring > 0.35 && floor < SEA - 9 && fine > 0.74) set(x, floor, z, CORAL);
+        if (r < 26 && fine < 0.08) set(x, floor, z, BASALT);
+      }
+    }
+
+    // Caves inside the reef wall: pockets to swim into, some of them lit by glow coral.
+    for (let cave = 0; cave < 14; cave += 1) {
+      const angle = random() * Math.PI * 2;
+      const radius = 27 + random() * 12;
+      const cx = Math.round(W / 2 + Math.cos(angle) * radius);
+      const cz = Math.round(D / 2 + Math.sin(angle) * radius);
+      const cy = 13 + Math.floor(random() * 13);
+      const rx = 2.4 + random() * 3;
+      const ry = 1.8 + random() * 2.2;
+      const rz = 2.4 + random() * 3;
+      for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y += 1) {
+        for (let z = Math.floor(cz - rz); z <= Math.ceil(cz + rz); z += 1) {
+          for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x += 1) {
+            const dx = (x - cx) / rx;
+            const dy = (y - cy) / ry;
+            const dz = (z - cz) / rz;
+            if (dx * dx + dy * dy + dz * dz < 1 && y > 2) set(x, y, z, AIR);
+          }
+        }
+      }
+      set(cx, cy - 1, cz, GLOW);
+    }
+
+    // Coral spires and kelp groves.
+    for (let spire = 0; spire < 70; spire += 1) {
+      const x = 4 + Math.floor(random() * (W - 8));
+      const z = 4 + Math.floor(random() * (D - 8));
+      const floor = heightAt(x, z);
+      const r = Math.hypot(x - W / 2, z - D / 2);
+      if (r < 12 || r > 45 || floor > SEA - 12) continue;
+      const tall = 2 + Math.floor(random() * 8);
+      for (let i = 1; i <= tall; i += 1) {
+        const grow = Math.max(1, Math.round((1 - i / (tall + 1)) * 2));
+        for (let dz = -grow + 1; dz <= grow - 1; dz += 1) {
+          for (let dx = -grow + 1; dx <= grow - 1; dx += 1) {
+            if (Math.abs(dx) + Math.abs(dz) > grow) continue;
+            if (random() < 0.22) continue;
+            set(x + dx, floor + i, z + dz, random() < 0.55 ? CORAL : REEF);
+          }
+        }
+      }
+      if (random() < 0.4) set(x, floor + tall + 1, z, GLOW);
+    }
+    for (let grove = 0; grove < 26; grove += 1) {
+      const x = 5 + Math.floor(random() * (W - 10));
+      const z = 5 + Math.floor(random() * (D - 10));
+      const floor = heightAt(x, z);
+      if (floor > SEA - 8) continue;
+      const n = 3 + Math.floor(random() * 6);
+      for (let i = 1; i <= n; i += 1) set(x, floor + i, z, KELP);
+    }
+
+    // Oxygen vents: basalt chimneys around the ring, each a bubble column to the surface.
+    for (let v = 0; v < LIFE.vents; v += 1) {
+      const angle = (v / LIFE.vents) * Math.PI * 2 + 0.35;
+      const radius = 17 + (v % 3) * 6;
+      let x = Math.round(W / 2 + Math.cos(angle) * radius);
+      let z = Math.round(D / 2 + Math.sin(angle) * radius);
+      if (!inside(x, 0, z)) continue;
+      const floor = heightAt(x, z);
+      const top = Math.min(SEA - 3, floor + 2);
+      for (let y = floor + 1; y <= top; y += 1) {
+        set(x, y, z, BASALT);
+        set(x + 1, y, z, BASALT);
+      }
+      set(x, floor + 1, z, DARK);
+      vents.push({ x: x + 0.5, y: top, z: z + 0.5, ox: x, oz: z, phase: random() * 10 });
+    }
+
+    // The six beacons: a dais in the lagoon, a clear shaft to the surface above each.
+    for (let b = 0; b < LIFE.beacons; b += 1) {
+      const angle = (b / LIFE.beacons) * Math.PI * 2 + 0.45 + (random() - 0.5) * 0.35;
+      const radius = 13 + (b % 3) * 4.5 + random() * 1.8;
+      const bx = Math.round(W / 2 + Math.cos(angle) * radius);
+      const bz = Math.round(D / 2 + Math.sin(angle) * radius);
+      let floor = 0;
+      for (let y = 2; y < SEA; y += 1) if (solid(bx, y, bz)) floor = y;
+      if (floor <= 0) floor = heightAt(bx, bz);
+      // The dais.
+      for (let dz = -1; dz <= 1; dz += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const edge = Math.abs(dx) === 1 || Math.abs(dz) === 1;
+          set(bx + dx, floor, bz + dz, edge ? BASALT : DARK);
+          for (let y = floor + 1; y <= SEA - 2; y += 1) set(bx + dx, y, bz + dz, AIR);
+        }
+      }
+      beacons.push({
+        x: bx + 0.5,
+        z: bz + 0.5,
+        baseY: floor + 2.1,
+        y: floor + 2.1,
+        state: 'idle',
+        id: b,
+        spin: random() * Math.PI * 2,
+      });
+    }
+
+    // Glow-crystal outcrops on open rock.
+    let crystals = 0;
+    for (let tries = 0; tries < 600 && crystals < LIFE.crystals; tries += 1) {
+      const x = 5 + Math.floor(random() * (W - 10));
+      const z = 5 + Math.floor(random() * (D - 10));
+      let y = SEA - 3;
+      while (y > 2 && !solid(x, y, z)) y -= 1;
+      if (y < 3 || y > SEA - 5 || solid(x, y + 1, z)) continue;
+      const nearBeacon = beacons.some((b) => Math.hypot(b.x - x, b.z - z) < 5);
+      if (nearBeacon) continue;
+      set(x, y + 1, z, GLOW);
+      crystals += 1;
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Editing
+
+  function changed(x, y, z) {
+    touch(x, y, z);
+  }
+
+  /** The solid cell a ray first hits, with the face it entered, or null. */
+  function raycast(ox, oy, oz, dx, dy, dz, maxDist = 7) {
+    let x = Math.floor(ox);
+    let y = Math.floor(oy);
+    let z = Math.floor(oz);
+    const stepX = Math.sign(dx);
+    const stepY = Math.sign(dy);
+    const stepZ = Math.sign(dz);
+    const invX = stepX === 0 ? Infinity : Math.abs(1 / dx);
+    const invY = stepY === 0 ? Infinity : Math.abs(1 / dy);
+    const invZ = stepZ === 0 ? Infinity : Math.abs(1 / dz);
+    let tX = stepX === 0 ? Infinity : (stepX > 0 ? x + 1 - ox : ox - x) * invX;
+    let tY = stepY === 0 ? Infinity : (stepY > 0 ? y + 1 - oy : oy - y) * invY;
+    let tZ = stepZ === 0 ? Infinity : (stepZ > 0 ? z + 1 - oz : oz - z) * invZ;
+    let nx = 0;
+    let ny = 0;
+    let nz = 0;
+    let travelled = 0;
+    for (let guard = 0; guard < 128; guard += 1) {
+      if (tX < tY && tX < tZ) {
+        x += stepX;
+        travelled = tX;
+        tX += invX;
+        nx = -stepX;
+        ny = 0;
+        nz = 0;
+      } else if (tY < tZ) {
+        y += stepY;
+        travelled = tY;
+        tY += invY;
+        nx = 0;
+        ny = -stepY;
+        nz = 0;
+      } else {
+        z += stepZ;
+        travelled = tZ;
+        tZ += invZ;
+        nx = 0;
+        ny = 0;
+        nz = -stepZ;
+      }
+      if (travelled > maxDist) return null;
+      if (!inside(x, y, z)) return null;
+      if (BLOCKS[cells[indexOf(x, y, z)]].solid) return { x, y, z, nx, ny, nz, dist: travelled, id: cells[indexOf(x, y, z)] };
+    }
+    return null;
+  }
+
+  /**
+   * Mine the cell. Returns the block id removed (never DARK bedrock or water), or AIR if the cell
+   * cannot be mined. Re-checks the buoyancy of every held structure the missing block touched.
+   */
+  function dig(x, y, z) {
+    if (!inside(x, y, z)) return AIR;
+    const id = get(x, y, z);
+    if (id === AIR || id === DARK) return AIR;
+    const i = indexOf(x, y, z);
+    set(x, y, z, AIR);
+    if (placed.has(i)) placed.delete(i);
+    else checkAround(x, y, z);
+    changed(x, y, z);
+    // A held build that stood on this cell must be re-checked.
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+      const ni = indexOf(x + dx, y + dy, z + dz);
+      if (inside(x + dx, y + dy, z + dz) && placed.has(ni)) checkSupport(ni);
+    }
+    return id;
+  }
+
+  /** Place a block, then settle the buoyancy of the structure it joined. */
+  function place(x, y, z, id) {
+    if (!inside(x, y, z) || solid(x, y, z) || y > SEA + 1) return false;
+    const i = indexOf(x, y, z);
+    set(x, y, z, id);
+    placed.set(i, { id, anchored: false, floating: false });
+    checkSupport(i);
+    changed(x, y, z);
+    return true;
+  }
+
+  /** Re-check the support of the placed block at `start` and all placed blocks face-connected to it. */
+  function checkSupport(start) {
+    if (!placed.has(start)) return;
+    const component = [];
+    const seen = new Set([start]);
+    const queue = [start];
+    let anchored = false;
+    while (queue.length > 0) {
+      const i = queue.pop();
+      const p = placed.get(i);
+      component.push(i);
+      if (p.id === BASALT) anchored = true;
+      const x = xOf(i);
+      const y = yOf(i);
+      const z = zOf(i);
+      for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        const nz = z + dz;
+        if (!inside(nx, ny, nz)) {
+          anchored = true;
+          continue;
+        }
+        const ni = indexOf(nx, ny, nz);
+        if (placed.has(ni)) {
+          if (!seen.has(ni)) {
+            seen.add(ni);
+            queue.push(ni);
+          }
+        } else if (BLOCKS[cells[ni]].solid) {
+          anchored = true;
+        }
+      }
+    }
+    for (const i of component) placed.get(i).anchored = anchored;
+  }
+
+  /** Re-check the components of the placed blocks around an edited generated cell. */
+  function checkAround(x, y, z) {
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      const nz = z + dz;
+      if (inside(nx, ny, nz)) {
+        const ni = indexOf(nx, ny, nz);
+        if (placed.has(ni)) checkSupport(ni);
+      }
+    }
+  }
+
+  /**
+   * The buoyancy step: every unheld placed block rises one cell. A block that reaches the surface
+   * settles there as flotsam and stops. Returns how many blocks rose this tick.
+   */
+  function settle(dt) {
+    state.floatClock += dt;
+    if (state.floatClock < RUN.floatInterval) return 0;
+    state.floatClock -= RUN.floatInterval;
+    let lifted = 0;
+    let rafted = 0;
+    const risen = [];
+    // Snapshot the keys: moving a block deletes and re-adds entries, and iterating the live map
+    // would let the same block rise more than one cell in a single step.
+    for (const i of [...placed.keys()]) {
+      const p = placed.get(i);
+      if (p === undefined) continue;
+      if (p.anchored || p.floating) continue;
+      const x = xOf(i);
+      const y = yOf(i);
+      const z = zOf(i);
+      if (y + 1 >= SEA) {
+        p.floating = true;
+        state.floating += 1;
+        continue;
+      }
+      if (solid(x, y + 1, z)) continue;
+      set(x, y, z, AIR);
+      set(x, y + 1, z, p.id);
+      placed.delete(i);
+      placed.set(indexOf(x, y + 1, z), p);
+      lifted += 1;
+      risen.push({ x, y: y + 1, z });
+      changed(x, y, z);
+      changed(x, y + 1, z);
+      if (y + 1 >= SEA - 1) {
+        p.floating = true;
+        rafted += 1;
+      }
+    }
+    state.lifts = lifted;
+    state.lastRise = risen;
+    state.floating += rafted;
+    return lifted;
+  }
+
+  /** The highest solid block in a column, or -1. */
+  function topAt(x, z) {
+    for (let y = H - 1; y >= 0; y -= 1) if (solid(x, y, z)) return y;
+    return -1;
+  }
+
+  /** The placed block at a cell, or null: { id, anchored, floating } (the renderer's twist readout). */
+  function placedAt(x, y, z) {
+    if (!inside(x, y, z)) return null;
+    return placed.get(indexOf(x, y, z)) ?? null;
+  }
+
+  /** How many placed blocks the swimmer has in the water, and how many of them are held. */
+  function held() {
+    let anchored = 0;
+    for (const p of placed.values()) if (p.anchored) anchored += 1;
+    return { total: placed.size, anchored, drifting: placed.size - anchored };
+  }
+
+  /** The clear spawn point: the middle of the lagoon, just under the surface. */
+  function spawnPoint() {
+    for (let y = SEA - 2; y > 2; y -= 1) {
+      if (!solid(W / 2, y, D / 2) && !solid(W / 2, y + 1, D / 2)) return { x: W / 2 + 0.5, y: y + 0.2, z: D / 2 + 0.5 };
+    }
+    return { x: W / 2 + 0.5, y: SEA - 3, z: D / 2 + 0.5 };
+  }
+
+  generate();
+
+  return {
+    state,
+    placed,
+    beacons,
+    vents,
+    generate,
+    onChange,
+    get,
+    set,
+    solid,
+    isWater,
+    inside,
+    indexOf,
+    xOf,
+    yOf,
+    zOf,
+    heightAt,
+    topAt,
+    raycast,
+    dig,
+    place,
+    settle,
+    checkSupport,
+    placedAt,
+    held,
+    spawnPoint,
+    dims: WORLD,
+  };
+}
