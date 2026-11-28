@@ -1,42 +1,59 @@
-// A working make-minecraft-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Pocket Quarry, a
-// plain 2D canvas block sandbox: dig down through the ground, place blocks and bring up six gems, with
-// one plain twist (sand falls when nothing holds it up), a title screen, a gem count and a clock, lava
-// to lose in and a restart, flat colours and no sound. Build your own voxel sandbox with a twist (2D or
-// 3D, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// Stages the REEFRISE entry for make.fun: copies the static game and its screenshots into the
+// output directory, then writes out/dossier.json with vendor/makefun-game.ts.
 //
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+//
+// No installs and no build step: Node runs this TypeScript file as-is, importing the vendored
+// dossier builder with its .ts extension.
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { buildDossier } from './vendor/makefun-game.ts';
+import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { DossierError, buildDossier } from './vendor/makefun-game.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+/** The entry directory: the one holding game/, screenshots/ and this file. */
+const ENTRY_DIR = import.meta.dirname;
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+/** Where the staged entry goes; relative paths are read from the entry directory. */
+const OUTPUT_DIR = resolve(ENTRY_DIR, process.env.MAKEFUN_OUTPUT_DIR ?? 'out');
 
-// The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
-// scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
-// files, in all, or a path under game/ over 1000 bytes: game/ counts beside /output's own 1000-entry cap, its
-// screenshots/ and dossier.json).
-writeFileSync(
-  join(out, 'dossier.json'),
-  buildDossier(out, {
-    text_max_bytes: 163840,
-    screenshots: { max: 4, max_bytes: 262144 },
-    game_max_files: 993,
-    game_max_bytes: 50331648,
-    game_path_max_bytes: 1000,
-  }),
-);
+/**
+ * How much source text the dossier may hold. The whole game fits well inside this (index.html
+ * plus nine modules), so nothing is cut; the cap only keeps a runaway file from bloating it.
+ */
+const TEXT_MAX_BYTES = 256 * 1024;
+
+/** The directories staged verbatim into the output directory, under the same names. */
+const STAGED_DIRS = ['game', 'screenshots'] as const;
+
+/**
+ * Replace `to` with a copy of `from`. The old copy is removed first so a file deleted from the
+ * entry never lingers in the output, and each entry is copied on its own so `to` stays the copy
+ * of the directory rather than gaining a directory inside it.
+ */
+function replaceDirectory(from: string, to: string): void {
+  rmSync(to, { recursive: true, force: true });
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    cpSync(join(from, entry.name), join(to, entry.name), { recursive: entry.isDirectory() });
+  }
+}
+
+function main(): void {
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+  for (const dir of STAGED_DIRS) replaceDirectory(join(ENTRY_DIR, dir), join(OUTPUT_DIR, dir));
+
+  const dossier = buildDossier(ENTRY_DIR, { text_max_bytes: TEXT_MAX_BYTES });
+  writeFileSync(join(OUTPUT_DIR, 'dossier.json'), dossier);
+  console.log(`staged ${STAGED_DIRS.join(' and ')} and wrote ${join(OUTPUT_DIR, 'dossier.json')} (${dossier.length} bytes)`);
+}
+
+try {
+  main();
+} catch (err) {
+  if (err instanceof DossierError) {
+    console.error(`the entry cannot be staged: ${err.message}`);
+    process.exitCode = 1;
+  } else {
+    throw err;
+  }
+}
