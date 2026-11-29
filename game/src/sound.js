@@ -141,6 +141,32 @@ export function createSound() {
       [784, 1046.5, 1568].forEach((f, i) => tone(f, 0.4, { type: 'sine', gain: 0.09, delay: i * 0.06 }));
       hiss(0.25, { gain: 0.05, freq: 2400, glide: 4200, q: 0.9 });
     },
+    /** A pearl extending the chain: the arpeggio climbs with the multiplier. */
+    combo(n) {
+      const base = 523.25 * Math.pow(2, Math.min(6, Math.max(0, n - 2)) / 12);
+      [1, 1.25, 1.5].forEach((step, i) => tone(base * step, 0.3, { type: 'triangle', gain: 0.075, delay: i * 0.055 }));
+      hiss(0.2, { gain: 0.04, freq: 2600, glide: 4400, q: 0.9 });
+    },
+    /** A golden pearl: a warm, low arpeggio with a bright sparkle on top. */
+    golden() {
+      [392, 587.33, 783.99, 1174.66].forEach((f, i) => {
+        tone(f, 0.55, { type: 'triangle', gain: 0.1, delay: i * 0.08 });
+        tone(f * 2, 0.3, { type: 'sine', gain: 0.035, delay: i * 0.08 + 0.02 });
+      });
+      tone(196, 0.9, { type: 'sine', gain: 0.08, attack: 0.08 });
+      hiss(0.6, { gain: 0.05, freq: 3200, glide: 6200, q: 0.8 });
+    },
+    /** A crate bursting open: a woody knock, then pieces and a coin. */
+    loot() {
+      hiss(0.16, { gain: 0.14, freq: 900, glide: 260, q: 0.7 });
+      tone(140, 0.18, { type: 'square', gain: 0.06, to: 80 });
+      [880, 1174.66, 1567.98].forEach((f, i) => tone(f, 0.22, { type: 'triangle', gain: 0.06, delay: 0.1 + i * 0.05 }));
+    },
+    /** Entering an updraft: a soft, rising current under the water. */
+    updraft() {
+      hiss(0.9, { gain: 0.06, freq: 300, glide: 900, q: 0.5, type: 'lowpass' });
+      tone(110, 0.8, { type: 'sine', gain: 0.05, to: 210, attack: 0.12 });
+    },
     /** A build lifting the diver: a rising water whoosh. */
     lift() {
       hiss(0.5, { gain: 0.09, freq: 420, glide: 1500, q: 0.7 });

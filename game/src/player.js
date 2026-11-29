@@ -172,6 +172,17 @@ export function createPlayer(spawn) {
     return [-Math.sin(body.yaw) * cp, Math.sin(body.pitch), -Math.cos(body.yaw) * cp];
   }
 
+  /**
+   * An updraft current's push, added before the step so the water's drag shapes it. `strength` is
+   * already eased by the run, so the column fades in and out instead of snapping on.
+   */
+  function applyCurrent(dt, strength, accel = 36) {
+    if (strength <= 0) return;
+    body.vy += strength * accel * dt;
+    const cap = PLAYER.maxSpeed * 0.94;
+    if (body.vy > cap) body.vy = cap;
+  }
+
   /** Move straight up (through the same collision the swimmer uses) and say whether the way was clear. */
   function lift(world, dy) {
     if (dy <= 0) return true;
@@ -217,5 +228,5 @@ export function createPlayer(spawn) {
     body.pitch = pitch;
   }
 
-  return { body, update, look, camera, forward, moveTo, eyeY, lift, unstick };
+  return { body, update, look, camera, forward, moveTo, eyeY, lift, unstick, applyCurrent };
 }

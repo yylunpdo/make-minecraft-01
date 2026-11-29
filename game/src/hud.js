@@ -19,6 +19,11 @@ export function createHud() {
     murkMeter: $('murk-meter'),
     murkFill: $('murk-fill'),
     murkValue: $('murk-value'),
+    combo: $('combo'),
+    comboFill: $('combo-fill'),
+    comboValue: $('combo-value'),
+    comboClock: $('combo-clock'),
+    golds: $('golds'),
     objectiveText: $('objective-text'),
     compass: $('compass'),
     compassNeedle: $('compass-needle'),
@@ -47,6 +52,7 @@ export function createHud() {
     endScore: $('end-score'),
     endTime: $('end-time'),
     endDepth: $('end-depth'),
+    endCombo: $('end-combo'),
   };
 
   // Six beacon pips, built once.
@@ -79,6 +85,7 @@ export function createHud() {
   });
 
   let toastTimer = 0;
+  let comboPopTimer = 0;
   let lastSlot = -1;
   let lastPrompt = null;
   let lastPips = -1;
@@ -100,7 +107,9 @@ export function createHud() {
         const won = name === 'win';
         els.endWrap.classList.toggle('won', won);
         els.endWrap.classList.toggle('lost', !won);
-        els.endKicker.textContent = won ? 'the reef answers' : 'dive over';
+        els.endKicker.textContent = won
+          ? (data?.swift ? 'swift tide · the reef answers' : 'the reef answers')
+          : 'dive over';
         els.endTitle.textContent = won ? 'Six lights burning' : (data?.reason === 'murk' ? 'The murk took it' : 'Your air ran out');
         els.endLine.textContent = data?.line ?? '';
         els.endBeacons.textContent = `${data?.lit ?? 0} / ${RUN.beaconsToWin}`;
@@ -109,6 +118,7 @@ export function createHud() {
         els.endScore.textContent = String(data?.score ?? 0);
         els.endTime.textContent = formatTime(data?.time ?? 0);
         els.endDepth.textContent = `${(data?.depth ?? 0).toFixed(0)} m`;
+        els.endCombo.textContent = data?.combo > 0 ? `${data.combo}x` : '—';
       }
     },
 
@@ -139,6 +149,16 @@ export function createHud() {
         if (view.lit > 0) this.pulseBeacon(view.lit - 1);
       }
       els.pearls.textContent = `${view.pearls ?? 0} / ${view.pearlTotal ?? 0}`;
+      els.golds.textContent = `${view.golds ?? 0} / ${view.goldTotal ?? 0}`;
+
+      // The combo chain: shown once it multiplies, with its countdown draining beside it.
+      const combo = view.combo ?? 0;
+      const span = view.comboWindow || 8;
+      const left = Math.max(0, view.comboClock ?? 0);
+      els.combo.classList.toggle('on', combo >= 2 && left > 0);
+      els.comboValue.textContent = `x${Math.max(1, combo)}`;
+      els.comboClock.textContent = `${Math.ceil(left)}s`;
+      els.comboFill.style.width = `${clamp01(left / span) * 100}%`;
 
       // The objective line and the compass marker, both pointing at the same beacon.
       if (view.objective && view.objective !== lastObjective) {
@@ -185,6 +205,15 @@ export function createHud() {
       el.style.top = `${y}px`;
       els.floaters.appendChild(el);
       el.addEventListener('animationend', () => el.remove(), { once: true });
+    },
+
+    /** Pop the combo multiplier (ease-out-back) the moment a chain extends. */
+    combo() {
+      els.combo.classList.remove('pop');
+      void els.combo.offsetWidth;
+      els.combo.classList.add('pop');
+      clearTimeout(comboPopTimer);
+      comboPopTimer = setTimeout(() => els.combo.classList.remove('pop'), 460);
     },
 
     /** Make one beacon pip jump, and the counter with it. */

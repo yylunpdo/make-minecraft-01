@@ -104,7 +104,34 @@ export const RUN = {
   pearlGlow: 10,
   liftSpeed: 3.2, // upward shove the swimmer gets from a rising build
   liftRange: 2.2,
+  // v3: pearl combo chain. A pearl taken inside the window keeps the chain alive.
+  comboWindow: 8,
+  comboMax: 9,
+  // v3: golden pearls, hidden near the dark seabed. Flat bonuses, richer than a plain pearl.
+  goldScore: 150,
+  goldOxygen: 25,
+  goldGlow: 20,
+  // v3: updraft currents. The column's lift ramps in and out (eased) instead of snapping on.
+  updraftAccel: 36,
+  updraftEase: 5.5, // how fast the column's share of the lift approaches full
+  updraftRadius: 1.75,
+  // v3: a floating crate bursts into loot on first contact.
+  crateLootGlow: 22,
+  crateLootScore: 45,
+  crateLootBlocks: 2,
+  crateLootRange: 2.15,
+  // v3: beating the atoll under this many seconds pays the Swift Tide bonus.
+  swiftTime: 360,
+  swiftBonus: 300,
+  // v3 "golden opening": a six-block loose tower climbs into view in the first five seconds, and
+  // a golden pearl sits in an updraft column on the line to the first beacon.
+  openingCascadeBlocks: 6,
+  openingCascadeBase: 12, // blocks below the surface where the tower's bottom block starts
+  openingPearlDepth: 7, // blocks below the surface where the opening golden pearl hangs
+  openingPitch: -0.38, // the dive starts looking down into the opening, not at the horizon
 };
 
-/** How many oxygen vents, glow-crystal outcrops, pearls, crates and beacons a world hides. */
-export const LIFE = { vents: 9, crystals: 26, beacons: 6, pearls: 10, crates: 4 };
+/** How many oxygen vents, glow-crystal outcrops, pearls, crates, updrafts and beacons a world hides. */
+export const LIFE = {
+  vents: 9, crystals: 26, beacons: 6, pearls: 10, goldenPearls: 3, crates: 4, updrafts: 3,
+};

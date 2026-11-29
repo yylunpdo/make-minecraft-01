@@ -57,6 +57,25 @@
   .meter.warn { border-color: rgba(255,122,92,.55); animation: pulse 1.1s ease-in-out infinite; }
   @keyframes pulse { 50% { box-shadow: 0 0 14px rgba(255,90,70,.35); } }
   .meter.low { animation: oxyPulse .85s ease-in-out infinite; }
+
+  /* v3 combo chain: primary = the multiplier popping, secondary = the countdown bar draining,
+     ambient = the panel's slow glow. Easing is ease-out-back, matching the playful motion voice. */
+  .combo {
+    margin-top: 2px; padding: 7px 10px 8px; border-radius: 3px;
+    background: linear-gradient(180deg, rgba(46,32,8,.72), rgba(20,12,3,.55));
+    border: 1px solid rgba(255,196,96,.28); backdrop-filter: blur(3px);
+    opacity: 0; transform: translateY(-5px) scale(.97);
+    transition: opacity .2s ease, transform .35s cubic-bezier(.175,.885,.32,1.275);
+    box-shadow: 0 0 0 rgba(255,190,90,0);
+  }
+  .combo.on { opacity: 1; transform: none; box-shadow: 0 0 18px rgba(255,190,90,.14); }
+  .combo-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
+  .combo-head span { font-size: 9.5px; letter-spacing: .22em; color: rgba(255,214,150,.68); }
+  .combo-head b { font-size: 12px; font-weight: 700; letter-spacing: .06em; color: #ffd479; font-variant-numeric: tabular-nums; display: inline-block; }
+  .combo-head em { font-style: normal; font-size: 9.5px; letter-spacing: .14em; color: rgba(255,214,150,.5); margin-left: 6px; }
+  #combo-fill { background: linear-gradient(90deg, #a86a12, #ffd479); box-shadow: 0 0 9px rgba(255,196,96,.55); }
+  .combo.pop .combo-head b { animation: comboPop .42s cubic-bezier(.175,.885,.32,1.275); }
+  @keyframes comboPop { 0% { transform: scale(1); } 45% { transform: scale(1.28); color: #fff6df; } 100% { transform: scale(1); } }
   @keyframes oxyPulse {
     0%, 100% { box-shadow: 0 0 0 rgba(255,90,70,0); border-color: rgba(255,122,92,.4); }
     50% { box-shadow: 0 0 22px rgba(255,90,70,.45); border-color: rgba(255,140,110,.85); }
@@ -102,14 +121,15 @@
     position: absolute; transform: translate(-50%, -50%); white-space: nowrap;
     font-size: 12.5px; font-weight: 600; letter-spacing: .09em; color: var(--foam);
     text-shadow: 0 0 10px rgba(0,0,0,.9), 0 0 22px rgba(125,255,225,.25);
-    animation: floatUp 1.05s ease-out forwards;
+    animation: floatUp 1s cubic-bezier(.175,.885,.32,1.275) forwards;
   }
   .floater.big { font-size: 16px; color: var(--glow); }
+  .floater.gold { font-size: 16px; color: #ffd479; text-shadow: 0 0 12px rgba(0,0,0,.9), 0 0 26px rgba(255,196,96,.45); }
   .floater.warn { color: #ffd7cd; }
   @keyframes floatUp {
-    0% { opacity: 0; transform: translate(-50%, -40%) scale(.88); }
-    18% { opacity: 1; }
-    100% { opacity: 0; transform: translate(-50%, -185%) scale(1.02); }
+    0% { opacity: 0; transform: translate(-50%, -40%) scale(.8); }
+    22% { opacity: 1; transform: translate(-50%, -72%) scale(1.06); }
+    100% { opacity: 0; transform: translate(-50%, -185%) scale(1.0); }
   }
 
   .top-right { position: absolute; top: 22px; right: 24px; min-width: 186px; text-align: right; display: grid; gap: 6px; }
@@ -204,6 +224,13 @@
     z-index: 10;
   }
   .screen.hidden { opacity: 0; pointer-events: none; visibility: hidden; }
+  /* The title lets the opening through: the loose tower, the golden pearl and the first beacon's
+     beam are the pitch, so the backdrop stays readable instead of blacking the reef out. */
+  #screen-title {
+    background:
+      radial-gradient(ellipse at 50% 32%, rgba(13,74,85,.20), rgba(2,9,12,.52) 82%),
+      linear-gradient(180deg, rgba(4,22,28,.26), rgba(2,9,12,.46));
+  }
   .screen::after {
     content: ""; position: absolute; inset: 0; pointer-events: none;
     background: repeating-linear-gradient(180deg, rgba(125,255,225,.018) 0 1px, transparent 1px 3px);
@@ -283,7 +310,8 @@
   .end-wrap.won h2 { animation: winGlow 3s ease-in-out infinite; }
   @keyframes winGlow { 50% { text-shadow: 0 0 60px rgba(125,255,225,.65); } }
   #end-line { margin: 0 0 24px; font-size: 12.5px; line-height: 1.6; letter-spacing: .05em; color: rgba(189,244,228,.66); min-height: 20px; }
-  .end-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; margin: 0 0 18px; background: rgba(125,255,225,.1); }
+  .end-stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1px; margin: 0 0 18px; background: rgba(125,255,225,.1); }
+  #end-combo { color: #ffd479; }
   .end-stats div { background: rgba(3,18,24,.85); padding: 12px 6px; }
   .end-stats span { display: block; font-size: 8.5px; letter-spacing: .2em; color: rgba(189,244,228,.42); margin-bottom: 6px; }
   .end-stats b { font-size: 18px; font-weight: 600; letter-spacing: .04em; color: var(--foam); font-variant-numeric: tabular-nums; }
@@ -321,6 +349,10 @@
       <div class="meter-head"><span>MURK</span><b id="murk-value">6</b></div>
       <div class="track"><i id="murk-fill"></i></div>
     </div>
+    <div class="combo" id="combo">
+      <div class="combo-head"><span>COMBO</span><b id="combo-value">x2</b><em id="combo-clock">8s</em></div>
+      <div class="track"><i id="combo-fill"></i></div>
+    </div>
     <div class="objective" id="objective">
       <span class="obj-kicker">NEXT OBJECTIVE</span>
       <b id="objective-text">Light the six beacons</b>
@@ -335,7 +367,8 @@
   <div class="top-right">
     <div class="beacon-row" id="beacon-row"></div>
     <div class="stat"><span>BEACONS</span><b id="beacon-count">0 / 6</b></div>
-    <div class="stat"><span>PEARLS</span><b id="pearls">0 / 10</b></div>
+    <div class="stat"><span>PEARLS</span><b id="pearls">0 / 14</b></div>
+    <div class="stat"><span>GOLD</span><b id="golds">0 / 4</b></div>
     <div class="stat"><span>SCORE</span><b id="score">0</b></div>
     <div class="stat"><span>TIME</span><b id="time">0:00</b></div>
     <div class="stat"><span>DEPTH</span><b id="depth">0 m</b></div>
@@ -356,7 +389,8 @@
     <p class="tag">Build on the seabed. Everything else floats away.</p>
     <div class="badges">
       <span><b>6</b> beacons</span>
-      <span><b>10</b> pearls</span>
+      <span><b>10 + 4</b> pearls</span>
+      <span><b>8s</b> pearl combo</span>
       <span><b>&#9650;</b> buoyant builds</span>
     </div>
     <button class="cta" id="play">Play</button>
@@ -374,8 +408,9 @@
 
     <ul class="rules">
       <li>Follow the compass to the next beacon. Light all <b>six</b> before your oxygen runs out or the murk swallows the atoll.</li>
-      <li>A placed block holds only while it touches the seabed, the reef wall or keelstone — break that link and it <b>drifts up</b>. Ride a rising crate for a fast lift.</li>
-      <li>Breathe at the <b>oxygen vents</b>, mine <b>glow coral</b> for the light a beacon drinks, and gather <b>pearls</b> for air, glow and score.</li>
+      <li>A placed block holds only while it touches the seabed, the reef wall or keelstone — break that link and it <b>drifts up</b>. Ride a rising crate for a fast lift, and touch one to burst its loot.</li>
+      <li>Breathe at the <b>oxygen vents</b>, mine <b>glow coral</b> for the light a beacon drinks, and gather <b>pearls</b> for air, glow and score. Chain pearls within <b>8s</b> to multiply their score.</li>
+      <li>A <b>golden pearl</b> hangs in the updraft straight ahead of the dive, and three more hide on the dark lagoon floor — three <b>updraft currents</b> will carry you back toward the light.</li>
     </ul>
   </div>
 </div>
@@ -388,10 +423,11 @@
     <p id="end-rank"></p>
     <div class="end-stats">
       <div><span>BEACONS</span><b id="end-beacons">0 / 6</b></div>
-      <div><span>PEARLS</span><b id="end-pearls">0 / 10</b></div>
+      <div><span>PEARLS</span><b id="end-pearls">0 / 14</b></div>
       <div><span>SCORE</span><b id="end-score">0</b></div>
       <div><span>TIME</span><b id="end-time">0:00</b></div>
       <div><span>DEEPEST</span><b id="end-depth">0 m</b></div>
+      <div><span>COMBO</span><b id="end-combo">—</b></div>
     </div>
     <button class="cta" id="again">Dive again</button>
     <p class="tiny">or press R</p>

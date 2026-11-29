@@ -716,7 +716,7 @@ export function createRenderer(canvas) {
     gl.vertexAttribPointer(glowProg.attrib.aCorner, 2, gl.FLOAT, false, 0, 0);
     for (const b of game.beacons) {
       const warm = b.state === 'raised';
-      const guide = !warm && b === game.guide;
+      const guide = !warm && game.guide?.beacon === b;
       gl.uniform3f(glowProg.uniform.uCenter, b.x, b.y, b.z);
       gl.uniform1f(glowProg.uniform.uSize, warm
         ? 1.5 + 0.2 * Math.sin(clock * 2 + b.spin)
@@ -726,18 +726,38 @@ export function createRenderer(canvas) {
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
-    // Pearls: a tiny warm core and a soft halo, bobbing in the current.
+    // Pearls: a tiny warm core and a soft halo, bobbing in the current. Golden pearls burn amber,
+    // with a slow second halo so they read as a different, richer find from across the murk.
     if (game.pearls) {
       for (const p of game.pearls) {
         if (p.taken) continue;
+        const gold = Boolean(p.gold);
         const bob = Math.sin(clock * 1.4 + p.phase) * 0.12;
         gl.uniform3f(glowProg.uniform.uCenter, p.x, p.y + bob, p.z);
-        gl.uniform3f(glowProg.uniform.uColor, 1.0, 0.94, 0.78);
-        gl.uniform1f(glowProg.uniform.uSize, 0.88 + 0.12 * Math.sin(clock * 2 + p.phase));
-        gl.uniform1f(glowProg.uniform.uAlpha, 0.28);
+        gl.uniform3f(glowProg.uniform.uColor, 1.0, gold ? 0.76 : 0.94, gold ? 0.26 : 0.78);
+        gl.uniform1f(glowProg.uniform.uSize, (gold ? 1.45 : 0.88) + 0.14 * Math.sin(clock * 2 + p.phase));
+        gl.uniform1f(glowProg.uniform.uAlpha, gold ? 0.42 : 0.28);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
-        gl.uniform1f(glowProg.uniform.uSize, 0.42);
+        gl.uniform1f(glowProg.uniform.uSize, gold ? 0.62 : 0.42);
         gl.uniform1f(glowProg.uniform.uAlpha, 1.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        if (gold) {
+          const ring = 0.9 + 0.22 * Math.sin(clock * 1.3 + p.phase);
+          gl.uniform1f(glowProg.uniform.uSize, ring);
+          gl.uniform1f(glowProg.uniform.uAlpha, 0.16);
+          gl.drawArrays(gl.TRIANGLES, 0, 6);
+        }
+      }
+    }
+
+    // Unlooted crates glint amber: a quiet invitation to bump into one while it drifts.
+    if (game.crates) {
+      for (const c of game.crates) {
+        if (c.looted) continue;
+        gl.uniform3f(glowProg.uniform.uCenter, c.x, c.y + 0.3, c.z);
+        gl.uniform3f(glowProg.uniform.uColor, 1.0, 0.82, 0.42);
+        gl.uniform1f(glowProg.uniform.uSize, 1.25 + 0.18 * Math.sin(clock * 2.6 + c.x + c.z));
+        gl.uniform1f(glowProg.uniform.uAlpha, 0.22);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
     }
@@ -755,11 +775,24 @@ export function createRenderer(canvas) {
       gl.uniform3f(beamProg.uniform.uBase, b.x, base, b.z);
       gl.uniform1f(beamProg.uniform.uHeight, Math.max(0.2, SEA - base));
       gl.uniform1f(beamProg.uniform.uWidth, 1.1);
-      const guide = b.state !== 'raised' && b === game.guide;
+      const guide = b.state !== 'raised' && game.guide?.beacon === b;
       gl.uniform1f(beamProg.uniform.uWidth, guide ? 1.5 : 1.1);
       gl.uniform3f(beamProg.uniform.uColor, guide ? 0.6 : 0.2, 0.9, guide ? 0.85 : 0.75);
       gl.uniform1f(beamProg.uniform.uAlpha, b.state === 'raised' ? 0.16 : (guide ? 0.2 : 0.11));
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+    // Updraft currents: a soft, breathing column of bright water, so the lift is visible before
+    // the swimmer is in it. The bubbles rising inside are the secondary layer (emitAmbient).
+    if (game.updrafts) {
+      for (const c of game.updrafts) {
+        const pulse = 0.75 + 0.25 * Math.sin(clock * 1.1 + c.phase);
+        gl.uniform3f(beamProg.uniform.uBase, c.x, c.base, c.z);
+        gl.uniform1f(beamProg.uniform.uHeight, Math.max(1, c.top - c.base));
+        gl.uniform1f(beamProg.uniform.uWidth, c.radius * 1.15);
+        gl.uniform3f(beamProg.uniform.uColor, 0.38, 0.98, 0.86);
+        gl.uniform1f(beamProg.uniform.uAlpha, 0.085 * pulse);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
     }
     gl.disableVertexAttribArray(beamProg.attrib.aCorner);
 
@@ -914,6 +947,30 @@ export function createRenderer(canvas) {
     // A steady stream from every vent, plus the swimmer's own breath.
     for (const vent of game.world.vents) {
       if (Math.random() < dt * 6) addBubble(vent.x + (Math.random() - 0.5) * 1.4, vent.y + 0.2, vent.z + (Math.random() - 0.5) * 1.4, 2 + Math.random() * 3, [0.62, 0.98, 0.92], 0.5);
+    }
+    // Updraft columns: bubbles climbing the whole column, densest at its base. Ambient layer.
+    if (game.updrafts) {
+      for (const c of game.updrafts) {
+        if (Math.random() < dt * 9) {
+          addBubble(
+            c.x + (Math.random() - 0.5) * c.radius * 1.6,
+            c.base + Math.random() * Math.max(2, (c.top - c.base) * 0.55),
+            c.z + (Math.random() - 0.5) * c.radius * 1.6,
+            1.6 + Math.random() * 3,
+            [0.5, 1, 0.9],
+            0.42,
+          );
+          const p = particles[particles.length - 1];
+          p.vy += 1.6 + Math.random() * 1.6;
+        }
+      }
+    }
+    // Golden pearls shed a slow shimmer of bubbles — a hint of treasure in the dark.
+    if (game.pearls) {
+      for (const p of game.pearls) {
+        if (p.taken || !p.gold) continue;
+        if (Math.random() < dt * 3) addBubble(p.x + (Math.random() - 0.5) * 0.7, p.y - 0.2, p.z + (Math.random() - 0.5) * 0.7, 1.4 + Math.random() * 1.8, [1, 0.8, 0.4], 0.4);
+      }
     }
     if (game.mode === 'play' && Math.random() < dt * 2.2) {
       const eye = cameraEye;

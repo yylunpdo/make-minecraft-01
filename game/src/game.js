@@ -48,6 +48,8 @@ const view = {
   glow: 0,
   beacons: [],
   pearls: [],
+  updrafts: [],
+  crates: [],
   guide: null,
   objective: '',
   drift: [],
@@ -64,6 +66,12 @@ let stageCam = null;
 function newRun() {
   world = createWorld(createRandom(seed), seed);
   player = createPlayer(world.spawnPoint());
+  // The golden opening: a loose tower already climbing, a golden pearl in an updraft on the line
+  // to the nearest beacon, and the dive pointed at all of it. Built before the run object so the
+  // pearl totals and the first objective include it.
+  const opening = stageOpening();
+  player.body.yaw = opening.yaw;
+  player.body.pitch = RUN.openingPitch;
   run = {
     mode: 'title',
     oxygen: RUN.oxygenMax,
@@ -80,6 +88,17 @@ function newRun() {
     promptWarn: false,
     pearls: 0,
     pearlTotal: world.pearls.length,
+    golds: 0,
+    goldTotal: world.pearls.filter((p) => p.gold).length,
+    combo: 0,
+    comboBest: 0,
+    comboClock: 0,
+    opening,
+    openingPearl: opening.pearl,
+    updraft: 0,
+    updraftClock: 0,
+    lootClock: 0,
+    swift: false,
     guide: null,
     objective: '',
     digClock: 0,
@@ -93,6 +112,8 @@ function newRun() {
   view.world = world;
   view.beacons = world.beacons;
   view.pearls = world.pearls;
+  view.updrafts = world.updrafts;
+  view.crates = world.crateGroups();
   view.murk = run.murk;
   view.glow = run.glow;
   staged = false;
@@ -151,6 +172,21 @@ function updateGuide() {
   run.guide = null;
   if (!beacon) {
     run.objective = 'All six beacons burn &mdash; the reef is awake';
+    return;
+  }
+  // The first thirty seconds have one job: send the swimmer into the updraft for the golden pearl
+  // that hangs above it. The compass still lights the nearest beacon's beam behind the pearl.
+  const opening = run.openingPearl;
+  if (opening && !opening.taken) {
+    const ox = opening.x - player.body.x;
+    const oz = opening.z - player.body.z;
+    run.guide = {
+      beacon,
+      dist: Math.hypot(ox, oz),
+      angle: wrapAngle(Math.atan2(-ox, -oz) - cam.yaw),
+      name: 'GOLDEN PEARL',
+    };
+    run.objective = 'Ride the updraft &mdash; grab the golden pearl!';
     return;
   }
   const dx = beacon.x - player.body.x;
@@ -392,7 +428,11 @@ function rideDrift(lifted) {
   }
 }
 
-/** Pearls: a breath of air, a little glow, a little score, and a reason to leave the seabed. */
+/**
+ * Pearls: a breath of air, a little glow, a little score, and a reason to leave the seabed. A pearl
+ * taken within RUN.comboWindow of the last one keeps the chain alive and multiplies its score;
+ * golden pearls (deep, dark, rare) pay their own much richer flat bounty.
+ */
 function collectPearls() {
   const body = player.body;
   for (const pearl of world.pearls) {
@@ -403,14 +443,63 @@ function collectPearls() {
     if (dx * dx + dy * dy + dz * dz > 1.5 * 1.5) continue;
     pearl.taken = true;
     run.pearls += 1;
-    run.score += RUN.scorePearl;
-    run.oxygen = Math.min(RUN.oxygenMax, run.oxygen + RUN.pearlOxygen);
-    run.glow = Math.min(RUN.glowMax, run.glow + RUN.pearlGlow);
-    sound.pearl();
-    renderer.burst(pearl.x, pearl.y, pearl.z, [1, 0.94, 0.78], 16, 2.2);
-    popText(`PEARL +${RUN.scorePearl}`, pearl.x, pearl.y + 0.5, pearl.z, 'big');
-    if (run.pearls === 1) hud.toast('A pearl &mdash; air, glow and score', 'good', 2400);
-    else if (run.pearls === run.pearlTotal) hud.toast('Every pearl in the atoll is yours', 'good', 2600);
+    if (pearl.gold) run.golds += 1;
+    if (run.comboClock > 0) run.combo = Math.min(RUN.comboMax, run.combo + 1);
+    else run.combo = 1;
+    run.comboClock = RUN.comboWindow;
+    run.comboBest = Math.max(run.comboBest, run.combo);
+    const oxygen = pearl.gold ? RUN.goldOxygen : RUN.pearlOxygen;
+    const glow = pearl.gold ? RUN.goldGlow : RUN.pearlGlow;
+    const score = pearl.gold ? RUN.goldScore : RUN.scorePearl * run.combo;
+    run.score += score;
+    run.oxygen = Math.min(RUN.oxygenMax, run.oxygen + oxygen);
+    run.glow = Math.min(RUN.glowMax, run.glow + glow);
+    if (pearl.gold) {
+      sound.golden();
+      renderer.burst(pearl.x, pearl.y, pearl.z, [1, 0.78, 0.28], 30, 3.1);
+      renderer.burst(pearl.x, pearl.y + 0.2, pearl.z, [1, 0.95, 0.7], 10, 1.7);
+      popText(`GOLDEN PEARL +${score}`, pearl.x, pearl.y + 0.5, pearl.z, 'gold');
+      hud.toast(`Golden pearl &middot; +${score} score, +${oxygen} air, +${glow} glow`, 'good', 3000);
+    } else {
+      sound.pearl();
+      renderer.burst(pearl.x, pearl.y, pearl.z, [1, 0.94, 0.78], 16, 2.2);
+      popText(`PEARL +${score}${run.combo > 1 ? ` x${run.combo}` : ''}`, pearl.x, pearl.y + 0.5, pearl.z, run.combo > 2 ? 'gold' : 'big');
+      if (run.combo === 1 && run.pearls === 1) hud.toast('A pearl &mdash; air, glow and score', 'good', 2400);
+      else if (run.pearls === run.pearlTotal) hud.toast('Every pearl in the atoll is yours', 'good', 2600);
+    }
+    if (run.combo >= 2) {
+      sound.combo(run.combo);
+      hud.combo(run.combo);
+    }
+  }
+}
+
+/**
+ * Crates: the buoyant rafts left in the lagoon. Touching one while it drifts bursts it open for
+ * glow and glow-coral blocks — once. The crate's blocks keep floating up, empty, so the twist stays
+ * visible and the v2 lift still works.
+ */
+function collectCrates() {
+  const body = player.body;
+  const cy = body.y + body.height * 0.5;
+  const range = RUN.crateLootRange * RUN.crateLootRange;
+  for (const crate of world.crateGroups()) {
+    if (crate.looted) continue;
+    const dx = crate.x - body.x;
+    const dy = crate.y - cy;
+    const dz = crate.z - body.z;
+    if (dx * dx + dy * dy + dz * dz > range) continue;
+    if (!world.lootCrate(crate.id)) continue;
+    run.glow = Math.min(RUN.glowMax, run.glow + RUN.crateLootGlow);
+    run.carrying[GLOW] = Math.min(CARRY_MAX, (run.carrying[GLOW] ?? 0) + RUN.crateLootBlocks);
+    run.score += RUN.crateLootScore;
+    sound.loot();
+    renderer.burst(crate.x, crate.y, crate.z, [1, 0.8, 0.32], 28, 3.2);
+    renderer.burst(crate.x, crate.y + 0.3, crate.z, [0.55, 1, 0.86], 14, 2.1);
+    popText(`CRATE +${RUN.crateLootScore}`, crate.x, crate.y + 0.7, crate.z, 'big');
+    popText(`+${RUN.crateLootGlow} glow`, crate.x, crate.y + 0.1, crate.z, 'gold');
+    hud.toast(`Crate burst &middot; +${RUN.crateLootGlow} glow, +${RUN.crateLootBlocks} glow coral`, 'good', 2600);
+    run.lootClock = 1.2;
   }
 }
 
@@ -435,7 +524,16 @@ function endRun(kind, reason) {
   let rank = '';
   if (kind === 'win') {
     run.score += run.pearls * 25;
-    rank = run.pearls >= run.pearlTotal ? 'Reefkeeper · every pearl' : run.pearls >= 5 ? 'Tidewarden' : 'Lamplighter';
+    run.swift = run.time < RUN.swiftTime;
+    if (run.swift) run.score += RUN.swiftBonus;
+    const everyPearl = run.pearls >= run.pearlTotal;
+    if (everyPearl && run.swift) rank = 'Abyssal Ace';
+    else if (everyPearl) rank = 'Reefkeeper · every pearl';
+    else if (run.pearls >= 5) rank = 'Tidewarden';
+    else rank = 'Lamplighter';
+    if (run.swift) {
+      line += ` Swift Tide: +${RUN.swiftBonus} for lighting all six in under ${RUN.swiftTime} seconds.`;
+    }
   } else {
     rank = reason === 'murk' ? 'Swallowed by the murk' : 'Out of air';
   }
@@ -443,6 +541,10 @@ function endRun(kind, reason) {
     lit: run.lit,
     pearls: run.pearls,
     pearlTotal: run.pearlTotal,
+    golds: run.golds,
+    goldTotal: run.goldTotal,
+    combo: run.comboBest,
+    swift: run.swift,
     rank,
     score: run.score,
     time: run.time,
@@ -460,7 +562,7 @@ function start() {
   input.takeLook();
   input.lock();
   updateGuide();
-  hud.toast('Follow the compass. Six beacons are dark.', 'good', 3600);
+  hud.toast('Ride the updraft &mdash; the golden pearl is ahead', 'good', 4200);
 }
 
 function restart() {
@@ -492,6 +594,11 @@ function togglePause() {
 function simulate(dt) {
   const swing = input.takeLook();
   player.look(swing.x, swing.y);
+  // Eased updraft: the column's share of the lift ramps up and fades out, never snaps.
+  const body = player.body;
+  const share = world.updraftAt(body.x, body.y + body.height * 0.5, body.z);
+  run.updraft += (share - run.updraft) * (1 - Math.exp(-RUN.updraftEase * dt));
+  player.applyCurrent(dt, run.updraft, RUN.updraftAccel);
   const probe = player.update(dt, world, input.wish());
   run.time += dt;
   run.deepest = Math.max(run.deepest, player.body.depth);
@@ -504,6 +611,20 @@ function simulate(dt) {
   run.placeMsgClock = Math.max(0, run.placeMsgClock - dt);
   run.trailClock = Math.max(0, run.trailClock - dt);
   run.rideClock = Math.max(0, run.rideClock - dt);
+  run.updraftClock = Math.max(0, run.updraftClock - dt);
+  run.lootClock = Math.max(0, run.lootClock - dt);
+
+  // The pearl chain dies if too long passes without another pearl.
+  if (run.comboClock > 0) {
+    run.comboClock = Math.max(0, run.comboClock - dt);
+    if (run.comboClock <= 0) run.combo = 0;
+  }
+
+  if (run.updraft > 0.55 && run.updraftClock <= 0) {
+    sound.updraft();
+    hud.toast('An updraft current &mdash; ride it up', 'good', 2600);
+    run.updraftClock = 7;
+  }
 
   const lifted = world.settle(dt);
   world.advanceDrift(dt);
@@ -530,6 +651,7 @@ function simulate(dt) {
   }
   player.unstick(world);
   collectPearls();
+  collectCrates();
   for (const beacon of world.beacons) {
     if (beacon.state !== 'raised') continue;
     const target = beacon.baseY + 1.6;
@@ -643,6 +765,12 @@ const hudView = () => ({
   depth: Math.max(0, WORLD.water - cam.y),
   carrying: run.carrying,
   slot: run.slot,
+  combo: run.combo,
+  comboBest: run.comboBest,
+  comboClock: run.comboClock,
+  comboWindow: RUN.comboWindow,
+  golds: run.golds,
+  goldTotal: run.goldTotal,
   prompt: run.prompt,
   promptWarn: run.promptWarn,
   aiming: Boolean(run.target),
@@ -686,6 +814,8 @@ function frame(now) {
   view.mode = run.mode === 'paused' ? 'play' : run.mode;
   view.target = run.mode === 'play' && !staged ? run.target : null;
   view.pearls = world.pearls;
+  view.updrafts = world.updrafts;
+  view.crates = world.crateGroups();
   view.guide = run.mode === 'play' ? run.guide : null;
   view.objective = run.objective;
   view.drift = world.driftBlocks();
@@ -761,34 +891,114 @@ function clearEye(eye, at) {
   return out;
 }
 
-function stageFloat() {
-  // A six-block raft placed in open water: no face touches the seabed, so two buoyancy steps lift
-  // it clear of the floor. That clean gap is the whole twist in one picture.
-  const spot = findSpot((x, floor, z) => floor <= 15 && clearRegion(x - 4, floor + 3, z - 4, x + 6, floor + 12, z + 6));
-  const { x, z, floor } = spot;
-  const base = floor + 4;
-  for (let dx = 0; dx < 3; dx += 1) {
-    for (let dz = 0; dz < 2; dz += 1) {
-      world.place(x + dx, base, z + dz, (dx + dz) % 2 === 0 ? SAND : CORAL);
+/** Clear a 3x3 water shaft so the opening's loose blocks have nothing beside them to hold to. */
+function clearOpeningShaft(x, z, y0, y1) {
+  for (let y = y0; y <= y1; y += 1) {
+    for (let dz = -1; dz <= 1; dz += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        if (world.inside(x + dx, y, z + dz)) world.set(x + dx, y, z + dz, AIR);
+      }
     }
   }
-  // Loose pieces at different heights, all with nothing beneath them.
-  world.place(x - 2, base + 2, z - 1, CORAL);
-  world.place(x + 4, base + 3, z + 2, SAND);
-  world.place(x + 1, base + 5, z + 3, CORAL);
-  for (let lift = 0; lift < 4; lift += 1) world.settle(RUN.floatInterval + 0.02);
-  // Pause the eased rise mid-cell so the still frame shows blocks between cells, not on them.
-  world.advanceDrift(RUN.floatRise * 0.45);
-  for (let i = 0; i < 22; i += 1) {
-    renderer.addBubble(x + 0.4 + Math.random() * 2.8, base + 0.4 - i * 0.55, z + 0.4 + Math.random() * 2.4, 3 + Math.random() * 3, [0.6, 0.95, 0.9], 0.5);
-  }
+}
 
-  const at = { x: x + 1.5, y: base + 4.6, z: z + 0.5 };
-  const eye = clearEye({ x: x + 8.4, y: base + 7.6, z: z + 8.4 }, at);
-  stageCam = { eye, at };
-  player.moveTo(eye.x, eye.y - PLAYER.eye, eye.z, 0, 0);
-  Object.assign(run, { oxygen: 61, glow: 64, murk: 23, time: 236, score: 512, pearls: 3 });
-  hud.toast('No anchor below &mdash; the whole raft drifts up', 'bad', 600000);
+/**
+ * The golden opening. Along the line to the nearest beacon: a golden pearl hanging inside a fresh
+ * updraft column, and beside it a six-block tower of unheld coral and sand. The dive starts facing
+ * this bearing, so the first thirty seconds show the twist instead of explaining it.
+ */
+function stageOpening() {
+  const body = player.body;
+  let beacon = null;
+  let best = Infinity;
+  for (const b of world.beacons) {
+    const d = Math.hypot(b.x - body.x, b.z - body.z);
+    if (d < best) {
+      best = d;
+      beacon = b;
+    }
+  }
+  const yaw = beacon ? Math.atan2(-(beacon.x - body.x), -(beacon.z - body.z)) : Math.PI;
+  const ux = -Math.sin(yaw);
+  const uz = -Math.cos(yaw);
+  const rx = -uz;
+  const rz = ux;
+  const pearlDist = Math.min(6.2, Math.max(4.8, best * 0.42));
+  const cascadeDist = Math.min(10, Math.max(7.2, best * 0.62));
+
+  // The golden pearl, sitting inside a new updraft column that runs from the lagoon floor up.
+  const px = Math.floor(body.x + ux * pearlDist);
+  const pz = Math.floor(body.z + uz * pearlDist);
+  const floor = world.topAt(px, pz);
+  const base = Math.max(4, Math.min(WORLD.water - 14, floor + 2));
+  clearOpeningShaft(px, pz, base - 1, WORLD.water - 1);
+  const updraft = { x: px + 0.5, z: pz + 0.5, base, top: WORLD.water - 2, radius: RUN.updraftRadius, phase: 1.7 };
+  world.updrafts.push(updraft);
+  const pearl = { x: px + 0.5, y: WORLD.water - RUN.openingPearlDepth, z: pz + 0.5, taken: false, phase: 0.9, gold: true };
+  world.pearls.push(pearl);
+
+  // The six-block tower, offset off the pearl's line so both read in one look. Each block is
+  // unheld from the start, so buoyancy unwinds the tower top-first over about five seconds.
+  const tx = Math.floor(body.x + ux * cascadeDist + rx * 3.4);
+  const tz = Math.floor(body.z + uz * cascadeDist + rz * 3.4);
+  const towerBase = WORLD.water - RUN.openingCascadeBase;
+  clearOpeningShaft(tx, tz, towerBase - 1, WORLD.water - 1);
+  const tower = [];
+  for (let i = 0; i < RUN.openingCascadeBlocks; i += 1) {
+    const y = towerBase + i;
+    if (world.place(tx, y, tz, i % 2 === 0 ? CORAL : SAND)) tower.push({ x: tx, y, z: tz });
+  }
+  return { pearl, updraft, tower, towerBase, beacon, yaw };
+}
+
+/** Compose the opening view, advance the cascade a few buoyancy steps, and seed its bubbles. */
+function stageOpeningView(lifts) {
+  const opening = run.opening;
+  for (let lift = 0; lift < lifts; lift += 1) world.settle(RUN.floatInterval + 0.02);
+  // Pause the eased rise mid-cell so the still frame shows blocks between cells, not on them.
+  world.advanceDrift(RUN.floatRise * 0.5);
+  for (const block of world.driftBlocks()) {
+    for (let i = 0; i < 5; i += 1) {
+      renderer.addBubble(
+        block.x + 0.5 + (Math.random() - 0.5) * 0.6,
+        block.y + block.offset + 0.1 - i * 0.5,
+        block.z + 0.5 + (Math.random() - 0.5) * 0.6,
+        3 + Math.random() * 2.6,
+        [0.6, 0.95, 0.9],
+        0.5,
+      );
+    }
+  }
+  const up = opening.updraft;
+  for (let i = 0; i < 40; i += 1) {
+    const t = i / 40;
+    renderer.addBubble(
+      up.x + (Math.random() - 0.5) * 2.2,
+      up.base + t * (up.top - up.base),
+      up.z + (Math.random() - 0.5) * 2.2,
+      2 + Math.random() * 3,
+      [0.7, 1, 0.94],
+      0.45,
+    );
+  }
+  const anchor = opening.tower[0] ?? { x: up.x, y: up.base, z: up.z };
+  const at = {
+    x: (opening.pearl.x + anchor.x + 0.5) * 0.5,
+    y: (opening.pearl.y + (anchor.y + 3)) * 0.5,
+    z: (opening.pearl.z + anchor.z + 0.5) * 0.5,
+  };
+  const eye = player.camera();
+  stageCam = { eye: { x: eye.x, y: eye.y + 0.4, z: eye.z }, at };
+  return opening;
+}
+
+function stageFloat() {
+  // The real golden opening, advanced five buoyancy steps: the loose tower is mid-cascade, blocks
+  // sliding between cells with bubble trails, the golden pearl burning in the updraft column, and
+  // the nearest beacon's beam still behind it.
+  stageOpeningView(5);
+  Object.assign(run, { oxygen: 74, glow: 63, murk: 11, time: 6, score: 240, pearls: 0, combo: 0, comboBest: 0, comboClock: 0 });
+  hud.toast('Nothing holds the tower &mdash; it climbs block by block', 'bad', 600000);
 }
 
 function stageAnchor() {
@@ -811,7 +1021,7 @@ function stageAnchor() {
   const eye = clearEye({ x: x + 6.4, y: floor + 6.4, z: z + 6.4 }, at);
   stageCam = { eye, at };
   player.moveTo(eye.x, eye.y - PLAYER.eye, eye.z, 0, 0);
-  Object.assign(run, { oxygen: 78, glow: 58, murk: 14, time: 168, score: 848, deepest: 29, pearls: 4 });
+  Object.assign(run, { oxygen: 78, glow: 58, murk: 14, time: 168, score: 848, deepest: 29, pearls: 4, combo: 4, comboBest: 4, comboClock: 6.1 });
   hud.toast('Keelstone reaches the seabed &middot; this whole build holds', 'good', 600000);
 }
 
@@ -825,10 +1035,15 @@ function stageWin() {
     murk: 3,
     glow: 41,
     oxygen: 57,
-    time: 428,
-    score: 2210,
-    deepest: 33,
-    pearls: 8,
+    time: 348,
+    score: 2610,
+    deepest: 37,
+    pearls: run.pearlTotal,
+    golds: run.goldTotal,
+    combo: 5,
+    comboBest: 5,
+    comboClock: 0,
+    swift: true,
     mode: 'win',
   });
   const beacon = world.beacons.reduce((best, b) => (b.baseY < best.baseY ? b : best), world.beacons[0]);
@@ -841,17 +1056,24 @@ function stageWin() {
     lit: run.lit,
     pearls: run.pearls,
     pearlTotal: run.pearlTotal,
-    rank: 'Tidewarden',
+    golds: run.golds,
+    goldTotal: run.goldTotal,
+    combo: run.comboBest,
+    swift: true,
+    rank: 'Abyssal Ace',
     score: run.score,
     time: run.time,
     depth: run.deepest,
-    line: 'All six beacons burn and the water clears behind you. The atoll keeps its light.',
+    line: 'All six beacons burn and the water clears behind you. Swift Tide: +300 for lighting all six in under 360 seconds.',
   });
 }
 
 function stageShot(kind) {
   if (kind !== 'title' && kind !== 'float' && kind !== 'anchor' && kind !== 'win') return;
   if (kind === 'title') {
+    // The title's backdrop is the opening itself: three blocks already climbing, the golden pearl
+    // in the updraft and the first beacon's beam, so the twist is on screen before Play is pressed.
+    stageOpeningView(3);
     hud.setScreen('title');
     return;
   }

@@ -23,6 +23,8 @@ export function createWorld(random, seed = 1) {
   const beacons = [];
   const vents = [];
   const pearls = [];
+  const updrafts = [];
+  const crates = [];
   const listeners = [];
   const state = { floatClock: 0, floating: 0, lifts: 0, rising: 0, dirty: null };
 
@@ -57,6 +59,8 @@ export function createWorld(random, seed = 1) {
     beacons.length = 0;
     vents.length = 0;
     pearls.length = 0;
+    updrafts.length = 0;
+    crates.length = 0;
     state.floatClock = 0;
     state.floating = 0;
     state.lifts = 0;
@@ -228,6 +232,63 @@ export function createWorld(random, seed = 1) {
       }
     }
 
+    // Golden pearls: three, set low over the dark lagoon floor where the light barely reaches.
+    // They pay a flat, much richer bounty — the risk is the swim down into the murk.
+    let golden = 0;
+    for (let tries = 0; tries < 1200 && golden < LIFE.goldenPearls; tries += 1) {
+      const angle = random() * Math.PI * 2;
+      const radius = 4 + random() * 18;
+      const px = Math.round(W / 2 + Math.cos(angle) * radius);
+      const pz = Math.round(D / 2 + Math.sin(angle) * radius);
+      if (!inside(px, 2, pz)) continue;
+      const floor = heightAt(px, pz);
+      if (floor < 3 || floor > 13) continue; // the deep lagoon only
+      const py = floor + 3 + Math.floor(random() * 3);
+      if (py >= SEA - 8 || SEA - py < 26) continue;
+      if (beacons.some((b) => Math.hypot(b.x - px, b.z - pz) < 5)) continue;
+      if (pearls.some((p) => Math.hypot(p.x - (px + 0.5), p.y - (py + 0.5), p.z - (pz + 0.5)) < 5)) continue;
+      let clear = true;
+      for (let dy = -1; dy <= 1 && clear; dy += 1) {
+        for (let dz = -1; dz <= 1 && clear; dz += 1) {
+          for (let dx = -1; dx <= 1 && clear; dx += 1) {
+            if (solid(px + dx, py + dy, pz + dz)) clear = false;
+          }
+        }
+      }
+      if (!clear) continue;
+      pearls.push({ x: px + 0.5, y: py + 0.5, z: pz + 0.5, taken: false, phase: random() * 6.28, gold: true });
+      golden += 1;
+    }
+
+    // Updraft currents: three open columns that carry the swimmer toward the surface. Buoyancy as
+    // a way to travel, not just an obstacle — and the renderer draws the bubbles climbing inside.
+    for (let u = 0; u < LIFE.updrafts; u += 1) {
+      for (let tries = 0; tries < 240; tries += 1) {
+        const angle = random() * Math.PI * 2;
+        const radius = 6 + random() * 17;
+        const ux = Math.round(W / 2 + Math.cos(angle) * radius);
+        const uz = Math.round(D / 2 + Math.sin(angle) * radius);
+        if (!inside(ux, 2, uz)) continue;
+        const floor = heightAt(ux, uz);
+        const base = floor + 2;
+        const top = SEA - 2;
+        if (top - base < 10) continue;
+        if (beacons.some((b) => Math.hypot(b.x - (ux + 0.5), b.z - (uz + 0.5)) < 5)) continue;
+        if (updrafts.some((c) => Math.hypot(c.x - (ux + 0.5), c.z - (uz + 0.5)) < 7)) continue;
+        let clear = true;
+        for (let y = base; y <= top && clear; y += 1) {
+          for (let dz = -1; dz <= 1 && clear; dz += 1) {
+            for (let dx = -1; dx <= 1 && clear; dx += 1) {
+              if (solid(ux + dx, y, uz + dz)) clear = false;
+            }
+          }
+        }
+        if (!clear) continue;
+        updrafts.push({ x: ux + 0.5, z: uz + 0.5, base, top, radius: RUN.updraftRadius, phase: random() * 6.28 });
+        break;
+      }
+    }
+
     // Buoyant crates: kelp-and-sand rafts left in the lagoon. Nothing holds them, so they climb
     // toward the surface one cell at a time — and a diver above one is carried up with it.
     for (let c = 0; c < LIFE.crates; c += 1) {
@@ -240,13 +301,22 @@ export function createWorld(random, seed = 1) {
       const base = floor + 2;
       if (base + 2 >= SEA) continue;
       if (beacons.some((b) => Math.hypot(b.x - (cx + 0.5), b.z - (cz + 0.5)) < 4)) continue;
+      const parts = [];
       for (let dz = 0; dz < 2; dz += 1) {
         for (let dx = 0; dx < 2; dx += 1) {
           const id = (dx + dz) % 2 === 0 ? KELP : SAND;
           if (solid(cx + dx, base, cz + dz) || solid(cx + dx, base + 1, cz + dz)) continue;
-          place(cx + dx, base, cz + dz, id);
+          if (place(cx + dx, base, cz + dz, id)) parts.push(indexOf(cx + dx, base, cz + dz));
         }
       }
+      if (parts.length === 0) continue;
+      // Tag the raft's blocks so the run can find the crate again once it has drifted up, and burst
+      // it open for loot on first contact (the blocks themselves keep floating, empty).
+      for (const i of parts) {
+        const p = placed.get(i);
+        if (p) p.crate = c;
+      }
+      crates.push({ id: c, looted: false });
     }
   }
 
@@ -493,6 +563,56 @@ export function createWorld(random, seed = 1) {
     return { total: placed.size, anchored, drifting: placed.size - anchored };
   }
 
+  /** Every crate's centre and whether it has already been burst open, derived from its live blocks. */
+  function crateGroups() {
+    const groups = new Map();
+    for (const [i, p] of placed) {
+      if (p.crate === undefined) continue;
+      let g = groups.get(p.crate);
+      if (!g) {
+        g = { id: p.crate, x: 0, y: 0, z: 0, n: 0 };
+        groups.set(p.crate, g);
+      }
+      g.x += xOf(i) + 0.5;
+      g.y += yOf(i) + 0.5;
+      g.z += zOf(i) + 0.5;
+      g.n += 1;
+    }
+    const out = [];
+    for (const g of groups.values()) {
+      if (!g.n) continue;
+      const meta = crates.find((c) => c.id === g.id);
+      out.push({ id: g.id, x: g.x / g.n, y: g.y / g.n, z: g.z / g.n, looted: Boolean(meta && meta.looted) });
+    }
+    return out;
+  }
+
+  /** Burst a crate's loot once. False when it was already open (or is gone). */
+  function lootCrate(id) {
+    const meta = crates.find((c) => c.id === id);
+    if (!meta || meta.looted) return false;
+    meta.looted = true;
+    return true;
+  }
+
+  /** The share (0..1) of an updraft current at a point, softened toward the column's edges. */
+  function updraftAt(x, y, z) {
+    let best = 0;
+    for (const c of updrafts) {
+      if (y < c.base - 0.6 || y > c.top) continue;
+      const dx = x - c.x;
+      const dz = z - c.z;
+      const d2 = dx * dx + dz * dz;
+      const rr = c.radius * c.radius;
+      if (d2 >= rr) continue;
+      const horizontal = 1 - d2 / rr;
+      const edge = Math.min(1, Math.max(0, (y - c.base + 0.6) / 2.6)) * Math.min(1, Math.max(0, (c.top - y) / 2.6));
+      const strength = Math.min(1, horizontal * 1.4) * edge;
+      if (strength > best) best = strength;
+    }
+    return best;
+  }
+
   /** The clear spawn point: the middle of the lagoon, just under the surface. */
   function spawnPoint() {
     for (let y = SEA - 2; y > 2; y -= 1) {
@@ -509,6 +629,7 @@ export function createWorld(random, seed = 1) {
     beacons,
     vents,
     pearls,
+    updrafts,
     generate,
     onChange,
     get,
@@ -530,6 +651,9 @@ export function createWorld(random, seed = 1) {
     driftOffsetAt,
     driftBlocks,
     checkSupport,
+    crateGroups,
+    lootCrate,
+    updraftAt,
     placedAt,
     held,
     spawnPoint,
