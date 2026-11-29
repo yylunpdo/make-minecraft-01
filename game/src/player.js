@@ -172,6 +172,39 @@ export function createPlayer(spawn) {
     return [-Math.sin(body.yaw) * cp, Math.sin(body.pitch), -Math.cos(body.yaw) * cp];
   }
 
+  /** Move straight up (through the same collision the swimmer uses) and say whether the way was clear. */
+  function lift(world, dy) {
+    if (dy <= 0) return true;
+    return !moveAxis(world, 'y', dy);
+  }
+
+  /**
+   * Safety net: if a rising build ever ends up inside the swimmer, step sideways or up to the
+   * nearest free cell. Buoyancy can move blocks without asking the player, so the dive must never
+   * be able to trap them.
+   */
+  function unstick(world) {
+    if (!blocked(world, body.x, body.y, body.z)) return false;
+    const tries = [
+      [0, 1, 0], [0, 2, 0], [0, -1, 0], [0, -2, 0],
+      [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1],
+      [1, 1, 0], [-1, 1, 0], [0, 1, 1], [0, 1, -1],
+    ];
+    for (const [dx, dy, dz] of tries) {
+      const y = Math.max(0.2, Math.min(SEA - 1.15, body.y + dy));
+      if (!blocked(world, body.x + dx, y, body.z + dz)) {
+        body.x += dx;
+        body.y = y;
+        body.z += dz;
+        body.vx = 0;
+        body.vy = 0;
+        body.vz = 0;
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Teleport (the staged screenshots use this), without leaving the water. */
   function moveTo(x, y, z, yaw = body.yaw, pitch = body.pitch) {
     body.x = x;
@@ -184,5 +217,5 @@ export function createPlayer(spawn) {
     body.pitch = pitch;
   }
 
-  return { body, update, look, camera, forward, moveTo, eyeY };
+  return { body, update, look, camera, forward, moveTo, eyeY, lift, unstick };
 }

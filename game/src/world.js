@@ -22,8 +22,9 @@ export function createWorld(random, seed = 1) {
   const placed = new Map(); // block index -> { id, anchored, floating }
   const beacons = [];
   const vents = [];
+  const pearls = [];
   const listeners = [];
-  const state = { floatClock: 0, floating: 0, lifts: 0, dirty: null };
+  const state = { floatClock: 0, floating: 0, lifts: 0, rising: 0, dirty: null };
 
   const inside = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < W && y < H && z < D;
   const get = (x, y, z) => (inside(x, y, z) ? cells[indexOf(x, y, z)] : DARK);
@@ -55,9 +56,11 @@ export function createWorld(random, seed = 1) {
     placed.clear();
     beacons.length = 0;
     vents.length = 0;
+    pearls.length = 0;
     state.floatClock = 0;
     state.floating = 0;
     state.lifts = 0;
+    state.rising = 0;
 
     for (let z = 0; z < D; z += 1) {
       for (let x = 0; x < W; x += 1) {
@@ -196,6 +199,54 @@ export function createWorld(random, seed = 1) {
       if (nearBeacon) continue;
       set(x, y + 1, z, GLOW);
       crystals += 1;
+    }
+
+    // Pearls: open-water treasures hung above the lagoon floor, each a small breath and a score.
+    for (let p = 0; p < LIFE.pearls; p += 1) {
+      for (let tries = 0; tries < 90; tries += 1) {
+        const angle = random() * Math.PI * 2;
+        const radius = 8 + random() * 22;
+        const px = Math.round(W / 2 + Math.cos(angle) * radius);
+        const pz = Math.round(D / 2 + Math.sin(angle) * radius);
+        const floor = heightAt(px, pz);
+        const low = floor + 3;
+        const high = SEA - 6;
+        if (high <= low) continue;
+        const py = low + Math.floor(random() * (high - low));
+        if (beacons.some((b) => Math.hypot(b.x - px, b.z - pz) < 5)) continue;
+        let clear = true;
+        for (let dy = -1; dy <= 1 && clear; dy += 1) {
+          for (let dz = -1; dz <= 1 && clear; dz += 1) {
+            for (let dx = -1; dx <= 1 && clear; dx += 1) {
+              if (solid(px + dx, py + dy, pz + dz)) clear = false;
+            }
+          }
+        }
+        if (!clear) continue;
+        pearls.push({ x: px + 0.5, y: py + 0.5, z: pz + 0.5, taken: false, phase: random() * 6.28 });
+        break;
+      }
+    }
+
+    // Buoyant crates: kelp-and-sand rafts left in the lagoon. Nothing holds them, so they climb
+    // toward the surface one cell at a time — and a diver above one is carried up with it.
+    for (let c = 0; c < LIFE.crates; c += 1) {
+      const angle = (c / LIFE.crates) * Math.PI * 2 + 0.9;
+      const radius = 11 + (c % 2) * 5;
+      const cx = Math.round(W / 2 + Math.cos(angle) * radius);
+      const cz = Math.round(D / 2 + Math.sin(angle) * radius);
+      const floor = topAt(cx, cz);
+      if (floor < 3) continue;
+      const base = floor + 2;
+      if (base + 2 >= SEA) continue;
+      if (beacons.some((b) => Math.hypot(b.x - (cx + 0.5), b.z - (cz + 0.5)) < 4)) continue;
+      for (let dz = 0; dz < 2; dz += 1) {
+        for (let dx = 0; dx < 2; dx += 1) {
+          const id = (dx + dz) % 2 === 0 ? KELP : SAND;
+          if (solid(cx + dx, base, cz + dz) || solid(cx + dx, base + 1, cz + dz)) continue;
+          place(cx + dx, base, cz + dz, id);
+        }
+      }
     }
   }
 
@@ -366,6 +417,7 @@ export function createWorld(random, seed = 1) {
       set(x, y + 1, z, p.id);
       placed.delete(i);
       placed.set(indexOf(x, y + 1, z), p);
+      p.lift = 0.0001; // the renderer eases the block from its old cell into this one
       lifted += 1;
       risen.push({ x, y: y + 1, z });
       changed(x, y, z);
@@ -379,6 +431,47 @@ export function createWorld(random, seed = 1) {
     state.lastRise = risen;
     state.floating += rafted;
     return lifted;
+  }
+
+  /**
+   * Advance the visual rise of every block lifted by settle(). `lift` runs 0 -> 1; the renderer draws
+   * the block between its old and new cell while lift > 0 and the static mesh skips that cell, so the
+   * drift is a real sliding cube rather than a one-cell pop.
+   */
+  function advanceDrift(dt) {
+    let rising = 0;
+    const finished = [];
+    for (const [i, p] of placed) {
+      if (!(p.lift > 0)) continue;
+      p.lift += dt / RUN.floatRise;
+      if (p.lift >= 1) {
+        p.lift = 0;
+        finished.push(i);
+      } else {
+        rising += 1;
+      }
+    }
+    // The eased block has arrived: put it back into its chunk's static mesh.
+    for (const i of finished) changed(xOf(i), yOf(i), zOf(i));
+    state.rising = rising;
+    return rising;
+  }
+
+  /** -1..0 while a placed block is sliding up into its cell, 0 when it sits still. */
+  function driftOffsetAt(x, y, z) {
+    const p = placedAt(x, y, z);
+    if (!p || !(p.lift > 0)) return 0;
+    return p.lift - 1;
+  }
+
+  /** Every block currently sliding up, for the renderer's loose-cube pass. */
+  function driftBlocks() {
+    const out = [];
+    for (const [i, p] of placed) {
+      if (!(p.lift > 0)) continue;
+      out.push({ x: xOf(i), y: yOf(i), z: zOf(i), id: p.id, lift: p.lift, offset: p.lift - 1 });
+    }
+    return out;
   }
 
   /** The highest solid block in a column, or -1. */
@@ -415,6 +508,7 @@ export function createWorld(random, seed = 1) {
     placed,
     beacons,
     vents,
+    pearls,
     generate,
     onChange,
     get,
@@ -432,6 +526,9 @@ export function createWorld(random, seed = 1) {
     dig,
     place,
     settle,
+    advanceDrift,
+    driftOffsetAt,
+    driftBlocks,
     checkSupport,
     placedAt,
     held,

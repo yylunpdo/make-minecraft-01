@@ -299,6 +299,38 @@ void main() {
   gl_FragColor = vec4(uColor * a, a);
 }`;
 
+// God rays: soft additive shafts that hang from the surface down into the water.
+const RAY_VS = `
+attribute vec2 aCorner;
+uniform mat4 uProj;
+uniform mat4 uView;
+uniform vec3 uBase;
+uniform vec3 uRight;
+uniform float uHeight;
+uniform float uWidth;
+varying float vY;
+varying float vX;
+void main() {
+  vY = aCorner.y * 0.5 + 0.5;
+  vX = aCorner.x;
+  vec3 p = uBase + uRight * aCorner.x * uWidth + vec3(0.0, vY * uHeight, 0.0);
+  gl_Position = uProj * uView * vec4(p, 1.0);
+}`;
+
+const RAY_FS = `
+precision mediump float;
+uniform vec3 uColor;
+uniform float uAlpha;
+uniform float uTime;
+varying float vY;
+varying float vX;
+void main() {
+  float edge = 1.0 - abs(vX);
+  float shimmer = 0.72 + 0.28 * sin(uTime * 0.7 + vX * 5.0 + vY * 2.5);
+  float a = edge * edge * pow(vY, 1.7) * uAlpha * shimmer;
+  gl_FragColor = vec4(uColor * a, a);
+}`;
+
 // ---------------------------------------------------------------------------------------------
 
 function compile(gl, type, source) {
@@ -334,6 +366,7 @@ export function createRenderer(canvas) {
   const particleProg = program(gl, PARTICLE_VS, PARTICLE_FS, ['aPos', 'aSize', 'aAlpha', 'aColor']);
   const glowProg = program(gl, GLOW_VS, GLOW_FS, ['aCorner']);
   const beamProg = program(gl, BEAM_VS, BEAM_FS, ['aCorner']);
+  const rayProg = program(gl, RAY_VS, RAY_FS, ['aCorner']);
 
   const proj = new Float32Array(16);
   const view = new Float32Array(16);
@@ -348,6 +381,18 @@ export function createRenderer(canvas) {
   const snow = [];
   let particleBuffer = gl.createBuffer();
   let snowBuffer = gl.createBuffer();
+  const driftBuffer = gl.createBuffer();
+  const driftData = [];
+
+  // Shafts of light, in camera-relative offsets, softened by depth and murk.
+  const RAYS = [
+    { dx: -11, dz: -7, w: 3.4, a: 0.17 },
+    { dx: 5, dz: -13, w: 2.2, a: 0.13 },
+    { dx: 13, dz: -2, w: 3.0, a: 0.12 },
+    { dx: -4, dz: 9, w: 2.4, a: 0.10 },
+    { dx: -15, dz: 4, w: 3.6, a: 0.08 },
+    { dx: 10, dz: 11, w: 2.8, a: 0.08 },
+  ];
 
   // Static unit geometry reused by the highlight, water, sprites and beams.
   const lineVerts = (() => {
@@ -446,6 +491,8 @@ export function createRenderer(canvas) {
           const id = wx.get(x, y, z);
           const def = BLOCKS[id];
           if (!def.solid) continue;
+          // A block mid-drift is drawn as its own eased cube below, not in the static mesh.
+          if (wx.driftOffsetAt(x, y, z) < 0) continue;
           const tint = hashTint(x, y, z);
           for (const face of FACES) {
             if (wx.solid(x + face.n[0], y + face.n[1], z + face.n[2])) continue;
@@ -631,6 +678,8 @@ export function createRenderer(canvas) {
       gl.vertexAttribPointer(blockProg.attrib.aGlow, 1, gl.FLOAT, false, stride, 48);
       gl.drawArrays(gl.TRIANGLES, 0, chunk.count);
     }
+    // Blocks sliding up through their buoyancy step: one eased cube each, with a wobble.
+    drawDrifting(game.drift);
     gl.disableVertexAttribArray(blockProg.attrib.aNormal);
     gl.disableVertexAttribArray(blockProg.attrib.aColor);
     gl.disableVertexAttribArray(blockProg.attrib.aAO);
@@ -667,11 +716,30 @@ export function createRenderer(canvas) {
     gl.vertexAttribPointer(glowProg.attrib.aCorner, 2, gl.FLOAT, false, 0, 0);
     for (const b of game.beacons) {
       const warm = b.state === 'raised';
+      const guide = !warm && b === game.guide;
       gl.uniform3f(glowProg.uniform.uCenter, b.x, b.y, b.z);
-      gl.uniform1f(glowProg.uniform.uSize, warm ? 1.5 + 0.2 * Math.sin(clock * 2 + b.spin) : 1.15 + 0.18 * Math.sin(clock * 2.4 + b.spin));
-      gl.uniform3f(glowProg.uniform.uColor, warm ? 0.55 : 0.35, warm ? 1.0 : 0.95, warm ? 0.72 : 0.82);
-      gl.uniform1f(glowProg.uniform.uAlpha, warm ? 0.85 : 0.65);
+      gl.uniform1f(glowProg.uniform.uSize, warm
+        ? 1.5 + 0.2 * Math.sin(clock * 2 + b.spin)
+        : (guide ? 1.75 + 0.3 * Math.sin(clock * 3.1 + b.spin) : 1.15 + 0.18 * Math.sin(clock * 2.4 + b.spin)));
+      gl.uniform3f(glowProg.uniform.uColor, warm ? 0.55 : (guide ? 0.72 : 0.35), warm ? 1.0 : (guide ? 1.0 : 0.95), warm ? 0.72 : (guide ? 0.9 : 0.82));
+      gl.uniform1f(glowProg.uniform.uAlpha, warm ? 0.85 : (guide ? 1.0 : 0.65));
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    // Pearls: a tiny warm core and a soft halo, bobbing in the current.
+    if (game.pearls) {
+      for (const p of game.pearls) {
+        if (p.taken) continue;
+        const bob = Math.sin(clock * 1.4 + p.phase) * 0.12;
+        gl.uniform3f(glowProg.uniform.uCenter, p.x, p.y + bob, p.z);
+        gl.uniform3f(glowProg.uniform.uColor, 1.0, 0.94, 0.78);
+        gl.uniform1f(glowProg.uniform.uSize, 0.88 + 0.12 * Math.sin(clock * 2 + p.phase));
+        gl.uniform1f(glowProg.uniform.uAlpha, 0.28);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.uniform1f(glowProg.uniform.uSize, 0.42);
+        gl.uniform1f(glowProg.uniform.uAlpha, 1.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
     }
     gl.disableVertexAttribArray(glowProg.attrib.aCorner);
 
@@ -687,11 +755,39 @@ export function createRenderer(canvas) {
       gl.uniform3f(beamProg.uniform.uBase, b.x, base, b.z);
       gl.uniform1f(beamProg.uniform.uHeight, Math.max(0.2, SEA - base));
       gl.uniform1f(beamProg.uniform.uWidth, 1.1);
-      gl.uniform3f(beamProg.uniform.uColor, 0.2, 0.9, 0.75);
-      gl.uniform1f(beamProg.uniform.uAlpha, b.state === 'raised' ? 0.16 : 0.11);
+      const guide = b.state !== 'raised' && b === game.guide;
+      gl.uniform1f(beamProg.uniform.uWidth, guide ? 1.5 : 1.1);
+      gl.uniform3f(beamProg.uniform.uColor, guide ? 0.6 : 0.2, 0.9, guide ? 0.85 : 0.75);
+      gl.uniform1f(beamProg.uniform.uAlpha, b.state === 'raised' ? 0.16 : (guide ? 0.2 : 0.11));
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
     gl.disableVertexAttribArray(beamProg.attrib.aCorner);
+
+    // Sun shafts: drawn only while the eye is under water, fading with the murk.
+    if (cam.y < SEA - 0.2) {
+      gl.useProgram(rayProg.program);
+      gl.uniformMatrix4fv(rayProg.uniform.uProj, false, proj);
+      gl.uniformMatrix4fv(rayProg.uniform.uView, false, view);
+      gl.uniform3fv(rayProg.uniform.uRight, right);
+      gl.uniform1f(rayProg.uniform.uTime, clock);
+      gl.uniform3f(rayProg.uniform.uColor, 0.55, 0.95, 0.9);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+      gl.enableVertexAttribArray(rayProg.attrib.aCorner);
+      gl.vertexAttribPointer(rayProg.attrib.aCorner, 2, gl.FLOAT, false, 0, 0);
+      const depthFade = Math.max(0.25, Math.min(1, (SEA - cam.y) / 14));
+      for (let i = 0; i < RAYS.length; i += 1) {
+        const ray = RAYS[i];
+        const sway = Math.sin(clock * 0.11 + i * 1.7) * 2.4;
+        const bx = Math.round(cam.x / 8) * 8 + ray.dx + sway;
+        const bz = Math.round(cam.z / 8) * 8 + ray.dz + Math.cos(clock * 0.09 + i * 2.1) * 1.8;
+        gl.uniform3f(rayProg.uniform.uBase, bx, 0, bz);
+        gl.uniform1f(rayProg.uniform.uHeight, SEA + 1);
+        gl.uniform1f(rayProg.uniform.uWidth, ray.w);
+        gl.uniform1f(rayProg.uniform.uAlpha, ray.a * depthFade * (1 - 0.55 * Math.min(1, game.murk / 100)));
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+      gl.disableVertexAttribArray(rayProg.attrib.aCorner);
+    }
 
     // Bubbles and marine snow.
     gl.useProgram(particleProg.program);
@@ -711,6 +807,51 @@ export function createRenderer(canvas) {
 
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+  }
+
+  /** One eased cube per drifting block, using the same shader and vertex layout as the chunks. */
+  function drawDrifting(list) {
+    if (!list || !list.length) return;
+    driftData.length = 0;
+    for (const b of list) {
+      const def = BLOCKS[b.id];
+      const tint = hashTint(b.x, b.y, b.z);
+      const bx = b.x + Math.sin(clock * 3.4 + b.z * 1.7) * 0.035;
+      const by = b.y + b.offset;
+      const bz = b.z + Math.cos(clock * 3.1 + b.x * 1.9) * 0.03;
+      for (const face of FACES) {
+        const [ca, cb, cc] = face.corners;
+        const corners = [ca, cb, cc, [ca[0] + cc[0] - cb[0], ca[1] + cc[1] - cb[1], ca[2] + cc[2] - cb[2]]];
+        for (const k of [0, 1, 2, 0, 2, 3]) {
+          const corner = corners[k];
+          const uv = FACE_UV[k];
+          driftData.push(
+            bx + corner[0], by + corner[1], bz + corner[2],
+            face.n[0], face.n[1], face.n[2],
+            def.color[0] * face.tint * tint, def.color[1] * face.tint * tint, def.color[2] * face.tint * tint,
+            1.0,
+            uv[0], uv[1],
+            def.emissive,
+          );
+        }
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, driftBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(driftData), gl.DYNAMIC_DRAW);
+    const stride = 13 * 4;
+    gl.enableVertexAttribArray(blockProg.attrib.aPos);
+    gl.vertexAttribPointer(blockProg.attrib.aPos, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(blockProg.attrib.aNormal);
+    gl.vertexAttribPointer(blockProg.attrib.aNormal, 3, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(blockProg.attrib.aColor);
+    gl.vertexAttribPointer(blockProg.attrib.aColor, 3, gl.FLOAT, false, stride, 24);
+    gl.enableVertexAttribArray(blockProg.attrib.aAO);
+    gl.vertexAttribPointer(blockProg.attrib.aAO, 1, gl.FLOAT, false, stride, 36);
+    gl.enableVertexAttribArray(blockProg.attrib.aUV);
+    gl.vertexAttribPointer(blockProg.attrib.aUV, 2, gl.FLOAT, false, stride, 40);
+    gl.enableVertexAttribArray(blockProg.attrib.aGlow);
+    gl.vertexAttribPointer(blockProg.attrib.aGlow, 1, gl.FLOAT, false, stride, 48);
+    gl.drawArrays(gl.TRIANGLES, 0, driftData.length / 13);
   }
 
   function drawParticles(list, buffer) {

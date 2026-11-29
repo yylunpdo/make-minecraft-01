@@ -93,11 +93,18 @@ export const RUN = {
   startBlocks: { 1: 10, 2: 6, 3: 4, 4: 3, 5: 3, 6: 3 }, // reefrock, sand, coral, kelp, keelstone, glow coral
   scoreBeacon: 150,
   scoreGlow: 20,
+  scorePearl: 60,
   scoreDepth: 2, // per metre of the deepest point of the run
   beaconsToWin: 6,
+  beaconRewardGlow: 10, // a lit beacon gives a little of its light back
   floatInterval: 0.78, // how often a drifting structure tries to rise one block
-  floatRise: 0.62, // seconds a block takes to slide up one cell (visual easing)
+  floatRise: 0.62, // seconds a block takes to slide up one cell (the renderer eases it)
+  driftTrail: 0.12, // seconds between trail bubbles under a rising block
+  pearlOxygen: 12,
+  pearlGlow: 10,
+  liftSpeed: 3.2, // upward shove the swimmer gets from a rising build
+  liftRange: 2.2,
 };
 
-/** How many oxygen vents and glow-crystal outcrops a world hides, by design. */
-export const LIFE = { vents: 9, crystals: 26, beacons: 6 };
+/** How many oxygen vents, glow-crystal outcrops, pearls, crates and beacons a world hides. */
+export const LIFE = { vents: 9, crystals: 26, beacons: 6, pearls: 10, crates: 4 };

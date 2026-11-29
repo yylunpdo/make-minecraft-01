@@ -19,6 +19,12 @@ export function createHud() {
     murkMeter: $('murk-meter'),
     murkFill: $('murk-fill'),
     murkValue: $('murk-value'),
+    objectiveText: $('objective-text'),
+    compass: $('compass'),
+    compassNeedle: $('compass-needle'),
+    compassDist: $('compass-dist'),
+    floaters: $('floaters'),
+    pearls: $('pearls'),
     beaconRow: $('beacon-row'),
     beaconCount: $('beacon-count'),
     score: $('score'),
@@ -36,6 +42,8 @@ export function createHud() {
     endTitle: $('end-title'),
     endLine: $('end-line'),
     endBeacons: $('end-beacons'),
+    endPearls: $('end-pearls'),
+    endRank: $('end-rank'),
     endScore: $('end-score'),
     endTime: $('end-time'),
     endDepth: $('end-depth'),
@@ -74,6 +82,7 @@ export function createHud() {
   let lastSlot = -1;
   let lastPrompt = null;
   let lastPips = -1;
+  let lastObjective = null;
 
   const formatTime = (seconds) => {
     const s = Math.max(0, Math.floor(seconds));
@@ -95,6 +104,8 @@ export function createHud() {
         els.endTitle.textContent = won ? 'Six lights burning' : (data?.reason === 'murk' ? 'The murk took it' : 'Your air ran out');
         els.endLine.textContent = data?.line ?? '';
         els.endBeacons.textContent = `${data?.lit ?? 0} / ${RUN.beaconsToWin}`;
+        els.endPearls.textContent = `${data?.pearls ?? 0} / ${data?.pearlTotal ?? 0}`;
+        els.endRank.textContent = data?.rank ? `rank · ${data.rank}` : '';
         els.endScore.textContent = String(data?.score ?? 0);
         els.endTime.textContent = formatTime(data?.time ?? 0);
         els.endDepth.textContent = `${(data?.depth ?? 0).toFixed(0)} m`;
@@ -114,6 +125,7 @@ export function createHud() {
       els.murkFill.style.width = `${murk * 100}%`;
       els.murkValue.textContent = String(Math.max(0, Math.round(view.murk)));
       els.oxyMeter.classList.toggle('warn', oxy < 0.22);
+      els.oxyMeter.classList.toggle('low', oxy < 0.32);
       els.murkMeter.classList.toggle('warn', murk > 0.78);
 
       const danger = Math.max((1 - oxy / 0.35) * 0.9, Math.max(0, (murk - 0.55) / 0.45) * 0.85, 0);
@@ -124,6 +136,22 @@ export function createHud() {
       if (view.lit !== lastPips) {
         lastPips = view.lit;
         pips.forEach((pip, index) => pip.classList.toggle('lit', index < view.lit));
+        if (view.lit > 0) this.pulseBeacon(view.lit - 1);
+      }
+      els.pearls.textContent = `${view.pearls ?? 0} / ${view.pearlTotal ?? 0}`;
+
+      // The objective line and the compass marker, both pointing at the same beacon.
+      if (view.objective && view.objective !== lastObjective) {
+        lastObjective = view.objective;
+        els.objectiveText.innerHTML = view.objective;
+      }
+      const guide = view.guide;
+      els.compass.classList.toggle('on', Boolean(guide));
+      if (guide) {
+        const t = Math.max(-1, Math.min(1, guide.angle / (Math.PI * 0.5)));
+        els.compassNeedle.style.left = `${50 + t * 40}%`;
+        els.compassNeedle.classList.toggle('hot', Math.abs(guide.angle) > 1.9);
+        els.compassDist.textContent = `${guide.name} · ${guide.dist.toFixed(0)} m`;
       }
       els.score.textContent = String(Math.round(view.score));
       els.time.textContent = formatTime(view.time);
@@ -146,6 +174,30 @@ export function createHud() {
       }
       els.prompt.classList.toggle('warn', Boolean(view.promptWarn));
       els.crosshair.classList.toggle('aim', Boolean(view.aiming));
+    },
+
+    /** A short-lived number that rises from a point on screen (mining, placing, pearls, beacons). */
+    floatText(text, x, y, tone = '') {
+      const el = document.createElement('div');
+      el.className = `floater ${tone}`.trim();
+      el.textContent = text;
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
+      els.floaters.appendChild(el);
+      el.addEventListener('animationend', () => el.remove(), { once: true });
+    },
+
+    /** Make one beacon pip jump, and the counter with it. */
+    pulseBeacon(index) {
+      const pip = pips[index];
+      if (pip) {
+        pip.classList.remove('bump');
+        void pip.offsetWidth;
+        pip.classList.add('bump');
+      }
+      els.beaconCount.classList.remove('pop');
+      void els.beaconCount.offsetWidth;
+      els.beaconCount.classList.add('pop');
     },
 
     /** A one-line message above the hotbar. `ms` can be long for staged screenshots. */

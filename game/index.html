@@ -56,6 +56,61 @@
   #murk-fill { background: linear-gradient(90deg, #4a3a56, #9a5d86); }
   .meter.warn { border-color: rgba(255,122,92,.55); animation: pulse 1.1s ease-in-out infinite; }
   @keyframes pulse { 50% { box-shadow: 0 0 14px rgba(255,90,70,.35); } }
+  .meter.low { animation: oxyPulse .85s ease-in-out infinite; }
+  @keyframes oxyPulse {
+    0%, 100% { box-shadow: 0 0 0 rgba(255,90,70,0); border-color: rgba(255,122,92,.4); }
+    50% { box-shadow: 0 0 22px rgba(255,90,70,.45); border-color: rgba(255,140,110,.85); }
+  }
+
+  .objective {
+    margin-top: 2px; padding: 9px 11px 10px; border-radius: 3px;
+    background: linear-gradient(180deg, rgba(9,44,50,.8), rgba(3,16,21,.55));
+    border-left: 2px solid rgba(125,255,225,.75);
+    backdrop-filter: blur(3px);
+  }
+  .obj-kicker { display: block; font-size: 8.5px; letter-spacing: .26em; color: rgba(125,255,225,.6); margin-bottom: 4px; }
+  .objective b { display: block; font-size: 11px; line-height: 1.45; font-weight: 600; letter-spacing: .05em; color: #eafffb; }
+  .objective b em { color: var(--coral); font-style: normal; }
+
+  .compass {
+    position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
+    width: 300px; height: 28px; opacity: 0; transition: opacity .3s ease;
+  }
+  .compass.on { opacity: 1; }
+  .compass::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 13px; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(189,244,228,.28) 20%, rgba(189,244,228,.4) 50%, rgba(189,244,228,.28) 80%, transparent);
+  }
+  .compass::after {
+    content: ""; position: absolute; left: 50%; top: 9px; width: 1px; height: 9px;
+    background: rgba(239,255,251,.6); transform: translateX(-50%);
+  }
+  .compass-needle {
+    position: absolute; top: 18px; left: 50%; width: 0; height: 0;
+    border-left: 5px solid transparent; border-right: 5px solid transparent;
+    border-top: 7px solid var(--glow); filter: drop-shadow(0 0 7px rgba(125,255,225,.9));
+    transform: translateX(-50%);
+  }
+  .compass-needle.hot { border-top-color: #ffb9a8; filter: drop-shadow(0 0 7px rgba(255,122,92,.9)); }
+  .compass-dist {
+    position: absolute; top: -5px; left: 50%; transform: translateX(-50%);
+    font-size: 8.5px; letter-spacing: .2em; color: rgba(189,244,228,.65); white-space: nowrap;
+  }
+
+  .floaters { position: absolute; inset: 0; overflow: hidden; }
+  .floater {
+    position: absolute; transform: translate(-50%, -50%); white-space: nowrap;
+    font-size: 12.5px; font-weight: 600; letter-spacing: .09em; color: var(--foam);
+    text-shadow: 0 0 10px rgba(0,0,0,.9), 0 0 22px rgba(125,255,225,.25);
+    animation: floatUp 1.05s ease-out forwards;
+  }
+  .floater.big { font-size: 16px; color: var(--glow); }
+  .floater.warn { color: #ffd7cd; }
+  @keyframes floatUp {
+    0% { opacity: 0; transform: translate(-50%, -40%) scale(.88); }
+    18% { opacity: 1; }
+    100% { opacity: 0; transform: translate(-50%, -185%) scale(1.02); }
+  }
 
   .top-right { position: absolute; top: 22px; right: 24px; min-width: 186px; text-align: right; display: grid; gap: 6px; }
   .beacon-row { display: flex; justify-content: flex-end; gap: 6px; margin-bottom: 4px; }
@@ -73,7 +128,10 @@
   .stat { display: flex; justify-content: space-between; gap: 22px; align-items: baseline; }
   .stat span { font-size: 9.5px; letter-spacing: .22em; color: rgba(189,244,228,.55); }
   .stat b { font-size: 14px; font-weight: 600; letter-spacing: .06em; color: var(--foam); font-variant-numeric: tabular-nums; }
-  #beacon-count { color: var(--glow); }
+  #beacon-count { color: var(--glow); display: inline-block; }
+  #beacon-count.pop { animation: pipPop .55s cubic-bezier(.2,1.6,.4,1); }
+  @keyframes pipPop { 40% { transform: scale(1.4); color: #ffffff; text-shadow: 0 0 18px rgba(125,255,225,.9); } }
+  .pip.bump { animation: pipPop .55s cubic-bezier(.2,1.6,.4,1); }
 
   .crosshair {
     position: absolute; left: 50%; top: 50%; width: 22px; height: 22px;
@@ -184,6 +242,25 @@
   }
   .how span { font-size: 9.5px; letter-spacing: .16em; text-transform: uppercase; color: rgba(189,244,228,.5); }
 
+  .badges { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 0 0 24px; }
+  .badges span {
+    padding: 5px 12px; border-radius: 999px; font-size: 9px; letter-spacing: .2em;
+    text-transform: uppercase; color: rgba(189,244,228,.65);
+    border: 1px solid rgba(125,255,225,.16); background: rgba(3,18,24,.5);
+  }
+  .badges b { color: var(--glow); font-weight: 600; }
+  #screen-title::before {
+    content: ""; position: absolute; inset: -20%; pointer-events: none;
+    background:
+      radial-gradient(ellipse at 24% 18%, rgba(125,255,225,.10), transparent 46%),
+      radial-gradient(ellipse at 78% 66%, rgba(63,184,173,.12), transparent 42%);
+    animation: causticDrift 16s ease-in-out infinite alternate;
+  }
+  @keyframes causticDrift {
+    0% { transform: translate3d(-2%, -1%, 0) scale(1.02); }
+    100% { transform: translate3d(3%, 2%, 0) scale(1.07); }
+  }
+
   .rules { list-style: none; margin: 22px auto 0; padding: 0; display: grid; gap: 7px; max-width: 620px; }
   .rules li { font-size: 11.5px; line-height: 1.5; color: rgba(189,244,228,.6); letter-spacing: .03em; }
   .rules b { color: var(--glow); font-weight: 600; }
@@ -194,8 +271,19 @@
   .end-wrap h2 { margin: 0 0 12px; font-size: clamp(32px, 5vw, 46px); letter-spacing: .14em; font-weight: 700; color: var(--foam); text-indent: .14em; }
   .end-wrap.lost h2 { color: #ffb9a8; text-shadow: 0 0 34px rgba(255,90,70,.28); }
   .end-wrap.won h2 { color: var(--glow); text-shadow: 0 0 40px rgba(125,255,225,.4); }
+  .end-wrap.won { box-shadow: 0 0 80px rgba(125,255,225,.12), inset 0 0 60px rgba(125,255,225,.04); }
+  .end-wrap.won::before {
+    content: ""; position: absolute; inset: -1px; pointer-events: none;
+    border: 1px solid rgba(125,255,225,.5);
+    animation: winRing 2.6s ease-in-out infinite;
+  }
+  @keyframes winRing { 0%, 100% { box-shadow: 0 0 0 rgba(125,255,225,0); } 50% { box-shadow: 0 0 34px rgba(125,255,225,.28); } }
+  #end-rank { margin: 0 0 18px; font-size: 10px; letter-spacing: .3em; color: rgba(125,255,225,.72); text-transform: uppercase; }
+  #end-rank b { color: var(--glow); font-weight: 600; }
+  .end-wrap.won h2 { animation: winGlow 3s ease-in-out infinite; }
+  @keyframes winGlow { 50% { text-shadow: 0 0 60px rgba(125,255,225,.65); } }
   #end-line { margin: 0 0 24px; font-size: 12.5px; line-height: 1.6; letter-spacing: .05em; color: rgba(189,244,228,.66); min-height: 20px; }
-  .end-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 0 0 28px; background: rgba(125,255,225,.1); }
+  .end-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; margin: 0 0 18px; background: rgba(125,255,225,.1); }
   .end-stats div { background: rgba(3,18,24,.85); padding: 12px 6px; }
   .end-stats span { display: block; font-size: 8.5px; letter-spacing: .2em; color: rgba(189,244,228,.42); margin-bottom: 6px; }
   .end-stats b { font-size: 18px; font-weight: 600; letter-spacing: .04em; color: var(--foam); font-variant-numeric: tabular-nums; }
@@ -233,16 +321,27 @@
       <div class="meter-head"><span>MURK</span><b id="murk-value">6</b></div>
       <div class="track"><i id="murk-fill"></i></div>
     </div>
+    <div class="objective" id="objective">
+      <span class="obj-kicker">NEXT OBJECTIVE</span>
+      <b id="objective-text">Light the six beacons</b>
+    </div>
+  </div>
+
+  <div class="compass" id="compass">
+    <span class="compass-dist" id="compass-dist"></span>
+    <i class="compass-needle" id="compass-needle"></i>
   </div>
 
   <div class="top-right">
     <div class="beacon-row" id="beacon-row"></div>
     <div class="stat"><span>BEACONS</span><b id="beacon-count">0 / 6</b></div>
+    <div class="stat"><span>PEARLS</span><b id="pearls">0 / 10</b></div>
     <div class="stat"><span>SCORE</span><b id="score">0</b></div>
     <div class="stat"><span>TIME</span><b id="time">0:00</b></div>
     <div class="stat"><span>DEPTH</span><b id="depth">0 m</b></div>
   </div>
 
+  <div class="floaters" id="floaters"></div>
   <div class="crosshair" id="crosshair"><span class="dot"></span></div>
   <div class="prompt" id="prompt"></div>
   <div class="toast" id="toast"></div>
@@ -255,6 +354,11 @@
     <p class="kicker">a sunken atoll &middot; six dead beacons</p>
     <h1>REEF<span>RISE</span></h1>
     <p class="tag">Build on the seabed. Everything else floats away.</p>
+    <div class="badges">
+      <span><b>6</b> beacons</span>
+      <span><b>10</b> pearls</span>
+      <span><b>&#9650;</b> buoyant builds</span>
+    </div>
     <button class="cta" id="play">Play</button>
 
     <div class="how">
@@ -269,9 +373,9 @@
     </div>
 
     <ul class="rules">
-      <li>Light all <b>six beacons</b> before your oxygen runs out or the murk swallows the atoll.</li>
-      <li>A placed block holds only while it touches the seabed, the reef wall or keelstone — break that link and it drifts up.</li>
-      <li>Breathe at the <b>oxygen vents</b>, mine <b>glow coral</b> for the light a beacon drinks.</li>
+      <li>Follow the compass to the next beacon. Light all <b>six</b> before your oxygen runs out or the murk swallows the atoll.</li>
+      <li>A placed block holds only while it touches the seabed, the reef wall or keelstone — break that link and it <b>drifts up</b>. Ride a rising crate for a fast lift.</li>
+      <li>Breathe at the <b>oxygen vents</b>, mine <b>glow coral</b> for the light a beacon drinks, and gather <b>pearls</b> for air, glow and score.</li>
     </ul>
   </div>
 </div>
@@ -281,8 +385,10 @@
     <p class="kicker" id="end-kicker">dive over</p>
     <h2 id="end-title">The murk took it</h2>
     <p id="end-line"></p>
+    <p id="end-rank"></p>
     <div class="end-stats">
       <div><span>BEACONS</span><b id="end-beacons">0 / 6</b></div>
+      <div><span>PEARLS</span><b id="end-pearls">0 / 10</b></div>
       <div><span>SCORE</span><b id="end-score">0</b></div>
       <div><span>TIME</span><b id="end-time">0:00</b></div>
       <div><span>DEEPEST</span><b id="end-depth">0 m</b></div>

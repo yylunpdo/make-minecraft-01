@@ -47,6 +47,10 @@ const view = {
   murk: 0,
   glow: 0,
   beacons: [],
+  pearls: [],
+  guide: null,
+  objective: '',
+  drift: [],
   target: null,
   mode: 'title',
 };
@@ -74,14 +78,21 @@ function newRun() {
     target: null,
     prompt: '',
     promptWarn: false,
+    pearls: 0,
+    pearlTotal: world.pearls.length,
+    guide: null,
+    objective: '',
     digClock: 0,
     ventClock: 0,
     alertClock: 0,
     driftClock: 0,
     placeMsgClock: 0,
+    trailClock: 0,
+    rideClock: 0,
   };
   view.world = world;
   view.beacons = world.beacons;
+  view.pearls = world.pearls;
   view.murk = run.murk;
   view.glow = run.glow;
   staged = false;
@@ -113,6 +124,86 @@ function aimAt(eye, at) {
 function forwardOf(camera) {
   const cp = Math.cos(camera.pitch);
   return [-Math.sin(camera.yaw) * cp, Math.sin(camera.pitch), -Math.cos(camera.yaw) * cp];
+}
+
+function wrapAngle(a) {
+  return ((a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+}
+
+/** The nearest beacon still dark, or null when the atoll is lit. */
+function nextBeacon() {
+  let best = null;
+  let bestDistance = Infinity;
+  for (const beacon of world.beacons) {
+    if (beacon.state !== 'idle') continue;
+    const d = Math.hypot(beacon.x - player.body.x, beacon.z - player.body.z);
+    if (d < bestDistance) {
+      bestDistance = d;
+      best = beacon;
+    }
+  }
+  return best;
+}
+
+/** Point the compass at the next beacon and keep the one-line objective current. */
+function updateGuide() {
+  const beacon = nextBeacon();
+  run.guide = null;
+  if (!beacon) {
+    run.objective = 'All six beacons burn &mdash; the reef is awake';
+    return;
+  }
+  const dx = beacon.x - player.body.x;
+  const dz = beacon.z - player.body.z;
+  const dist = Math.hypot(dx, dz);
+  const bearing = Math.atan2(-dx, -dz);
+  run.guide = {
+    beacon,
+    dist,
+    angle: wrapAngle(bearing - cam.yaw),
+    name: `BEACON ${run.lit + 1}`,
+  };
+  const n = run.lit + 1;
+  if (run.glow < RUN.beaconCost) {
+    run.objective = `Mine <em>glow coral</em> &mdash; a beacon drinks ${RUN.beaconCost} glow`;
+  } else if (dist <= RUN.beaconRadius) {
+    run.objective = `Press <em>E</em> to light beacon ${n} / ${RUN.beaconsToWin}`;
+  } else {
+    run.objective = `Light beacon ${n} / ${RUN.beaconsToWin} &mdash; ${dist.toFixed(0)} m`;
+  }
+}
+
+/** Where a world point lands on screen, or null when it is behind the eye. */
+function projectPoint(x, y, z) {
+  const cp = Math.cos(cam.pitch);
+  const fwd = [-Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), -Math.cos(cam.yaw) * cp];
+  const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)];
+  const up = [
+    right[1] * fwd[2] - right[2] * fwd[1],
+    right[2] * fwd[0] - right[0] * fwd[2],
+    right[0] * fwd[1] - right[1] * fwd[0],
+  ];
+  const dx = x - cam.x;
+  const dy = y - cam.y;
+  const dz = z - cam.z;
+  const forward = dx * fwd[0] + dy * fwd[1] + dz * fwd[2];
+  if (forward < 0.3) return null;
+  const side = dx * right[0] + dy * right[1] + dz * right[2];
+  const lift = dx * up[0] + dy * up[1] + dz * up[2];
+  const f = 1 / Math.tan((72 * Math.PI) / 180 / 2);
+  const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+  const ndcX = (side * f) / aspect / forward;
+  const ndcY = (lift * f) / forward;
+  return {
+    x: (ndcX * 0.5 + 0.5) * canvas.clientWidth,
+    y: (0.5 - ndcY * 0.5) * canvas.clientHeight,
+  };
+}
+
+/** A floating score line that rises from a world point. */
+function popText(text, x, y, z, tone = '') {
+  const point = projectPoint(x, y, z);
+  if (point) hud.floatText(text, point.x, point.y, tone);
 }
 
 /** An idle beacon within lighting reach of the swimmer, or null. */
@@ -150,6 +241,7 @@ function refreshTarget() {
     const def = BLOCKS[run.target.id];
     run.prompt = `<kbd>LMB</kbd>${def.name}${run.target.id === GLOW ? ' &middot; +glow' : ''}`;
   }
+  updateGuide();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -167,11 +259,14 @@ function digBlock() {
   }
   run.score += 3;
   sound.dig();
-  renderer.burst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, def.color, 6, 1.6);
+  renderer.burst(hit.x + 0.5, hit.y + 0.9, hit.z + 0.5, def.color, 10, 1.9);
+  popText(`+1 ${def.name}`, hit.x + 0.5, hit.y + 1.1, hit.z + 0.5);
+  popText('+3', hit.x + 0.5, hit.y + 0.55, hit.z + 0.5);
   if (id === GLOW) {
     run.glow = Math.min(RUN.glowMax, run.glow + RUN.glowPickup);
     run.score += RUN.scoreGlow;
     sound.pickup();
+    popText(`+${RUN.glowPickup} glow`, hit.x + 0.5, hit.y + 1.6, hit.z + 0.5, 'big');
     hud.toast(`Glow coral &middot; +${RUN.glowPickup} glow`, 'good', 1500);
   }
   run.digClock = 0.26;
@@ -214,7 +309,8 @@ function placeBlock() {
   run.carrying[id] = count - 1;
   run.score += 4;
   sound.place();
-  renderer.burst(x + 0.5, y + 0.5, z + 0.5, BLOCKS[id].color, 4, 1.2);
+  renderer.burst(x + 0.5, y + 0.6, z + 0.5, BLOCKS[id].color, 6, 1.3);
+  popText(`-1 ${BLOCKS[id].name}`, x + 0.5, y + 1.0, z + 0.5);
   const placed = world.placedAt(x, y, z);
   // The twist, said out loud the first time it matters and whenever a build will not hold.
   if (placed && placed.anchored) {
@@ -241,14 +337,21 @@ function tryBeacon() {
     sound.denied();
     return;
   }
-  run.glow -= RUN.beaconCost;
+  run.glow = Math.max(0, run.glow - RUN.beaconCost) + RUN.beaconRewardGlow;
+  run.glow = Math.min(RUN.glowMax, run.glow);
   beacon.state = 'raised';
   run.lit += 1;
   run.score += RUN.scoreBeacon;
   run.murk = Math.max(0, run.murk - RUN.murkPerBeacon);
   sound.beacon();
-  renderer.burst(beacon.x, beacon.y + 0.6, beacon.z, [0.55, 1, 0.82], 26, 3.2);
-  hud.toast(`${run.lit} of ${RUN.beaconsToWin} beacons burning`, 'good', 2200);
+  renderer.burst(beacon.x, beacon.y + 0.6, beacon.z, [0.55, 1, 0.82], 34, 3.4);
+  renderer.burst(beacon.x, beacon.y + 1.4, beacon.z, [1, 0.94, 0.7], 12, 2.2);
+  popText(`BEACON LIT +${RUN.scoreBeacon}`, beacon.x, beacon.y + 2.2, beacon.z, 'big');
+  const reward = run.lit >= RUN.beaconsToWin
+    ? 'All six beacons burn'
+    : `${run.lit} of ${RUN.beaconsToWin} burning &middot; +${RUN.beaconRewardGlow} glow`;
+  hud.toast(reward, 'good', 2400);
+  updateGuide();
   if (run.lit >= RUN.beaconsToWin) {
     endRun('win', 'beacons');
   }
@@ -258,6 +361,57 @@ function echoDrift() {
   if (run.driftClock > 0) return;
   sound.drift();
   run.driftClock = 0.9;
+}
+
+/**
+ * Ride the twist: a build that rose under the swimmer carries them up, and one that rises into
+ * them shoves them clear. Nothing here can pin the diver inside geometry (player.unstick is the
+ * backstop), so a drifting crate is a lift, never a trap.
+ */
+function rideDrift(lifted) {
+  if (!lifted) return;
+  const body = player.body;
+  for (const rise of world.state.lastRise ?? []) {
+    if (body.x < rise.x - 0.5 || body.x > rise.x + 1.5) continue;
+    if (body.z < rise.z - 0.5 || body.z > rise.z + 1.5) continue;
+    const top = rise.y + 1;
+    const riding = body.y >= top - 0.6 && body.y <= top + RUN.liftRange;
+    const inside = body.y > rise.y - 0.1 && body.y < top;
+    if (!riding && !inside) continue;
+    if (inside) {
+      player.unstick(world);
+    } else {
+      player.lift(world, 0.5);
+      body.vy = Math.max(body.vy, RUN.liftSpeed);
+    }
+    if (run.rideClock <= 0) {
+      sound.lift();
+      hud.toast('Riding the lift &mdash; buoyancy carries you up', 'good', 2400);
+      run.rideClock = 6;
+    }
+  }
+}
+
+/** Pearls: a breath of air, a little glow, a little score, and a reason to leave the seabed. */
+function collectPearls() {
+  const body = player.body;
+  for (const pearl of world.pearls) {
+    if (pearl.taken) continue;
+    const dx = pearl.x - body.x;
+    const dy = pearl.y - (body.y + body.height * 0.5);
+    const dz = pearl.z - body.z;
+    if (dx * dx + dy * dy + dz * dz > 1.5 * 1.5) continue;
+    pearl.taken = true;
+    run.pearls += 1;
+    run.score += RUN.scorePearl;
+    run.oxygen = Math.min(RUN.oxygenMax, run.oxygen + RUN.pearlOxygen);
+    run.glow = Math.min(RUN.glowMax, run.glow + RUN.pearlGlow);
+    sound.pearl();
+    renderer.burst(pearl.x, pearl.y, pearl.z, [1, 0.94, 0.78], 16, 2.2);
+    popText(`PEARL +${RUN.scorePearl}`, pearl.x, pearl.y + 0.5, pearl.z, 'big');
+    if (run.pearls === 1) hud.toast('A pearl &mdash; air, glow and score', 'good', 2400);
+    else if (run.pearls === run.pearlTotal) hud.toast('Every pearl in the atoll is yours', 'good', 2600);
+  }
 }
 
 function endRun(kind, reason) {
@@ -278,8 +432,18 @@ function endRun(kind, reason) {
       : `Your air ran out ${short} ${short === 1 ? 'beacon' : 'beacons'} short of the six lights.`;
     sound.lose();
   }
+  let rank = '';
+  if (kind === 'win') {
+    run.score += run.pearls * 25;
+    rank = run.pearls >= run.pearlTotal ? 'Reefkeeper · every pearl' : run.pearls >= 5 ? 'Tidewarden' : 'Lamplighter';
+  } else {
+    rank = reason === 'murk' ? 'Swallowed by the murk' : 'Out of air';
+  }
   hud.setScreen(kind, {
     lit: run.lit,
+    pearls: run.pearls,
+    pearlTotal: run.pearlTotal,
+    rank,
     score: run.score,
     time: run.time,
     depth: run.deepest,
@@ -295,7 +459,8 @@ function start() {
   hud.setScreen('play');
   input.takeLook();
   input.lock();
-  hud.toast('Six beacons are dark. Light them all.', 'good', 3400);
+  updateGuide();
+  hud.toast('Follow the compass. Six beacons are dark.', 'good', 3600);
 }
 
 function restart() {
@@ -305,6 +470,7 @@ function restart() {
   hud.setScreen('play');
   input.takeLook();
   input.lock();
+  updateGuide();
   hud.toast('A fresh dive &mdash; same broken atoll.', 'good', 2600);
 }
 
@@ -336,13 +502,34 @@ function simulate(dt) {
   run.alertClock = Math.max(0, run.alertClock - dt);
   run.digClock = Math.max(0, run.digClock - dt);
   run.placeMsgClock = Math.max(0, run.placeMsgClock - dt);
+  run.trailClock = Math.max(0, run.trailClock - dt);
+  run.rideClock = Math.max(0, run.rideClock - dt);
 
   const lifted = world.settle(dt);
+  world.advanceDrift(dt);
   if (lifted > 0) {
-    const rise = world.state.lastRise?.[0];
-    if (rise) renderer.burst(rise.x + 0.5, rise.y + 0.9, rise.z + 0.5, [0.5, 0.9, 0.85], 3, 0.7);
     echoDrift();
+    rideDrift(lifted);
+    for (const rise of world.state.lastRise ?? []) {
+      renderer.burst(rise.x + 0.5, rise.y + 0.85, rise.z + 0.5, [0.5, 0.9, 0.85], 3, 0.7);
+    }
   }
+  // A subtle bubble trail under every block that is sliding up right now.
+  if (run.trailClock <= 0 && world.state.rising > 0) {
+    run.trailClock = RUN.driftTrail;
+    for (const block of world.driftBlocks()) {
+      renderer.addBubble(
+        block.x + 0.5 + (Math.random() - 0.5) * 0.5,
+        block.y + block.offset + 0.15,
+        block.z + 0.5 + (Math.random() - 0.5) * 0.5,
+        2 + Math.random() * 2.4,
+        [0.6, 0.95, 0.9],
+        0.45,
+      );
+    }
+  }
+  player.unstick(world);
+  collectPearls();
   for (const beacon of world.beacons) {
     if (beacon.state !== 'raised') continue;
     const target = beacon.baseY + 1.6;
@@ -438,7 +625,7 @@ function handleActions() {
   }
   if (actions.has('interact') && run.mode === 'play' && !staged) tryBeacon();
   if (actions.has('hint')) {
-    hud.toast('Keelstone (5) anchors a build &mdash; everything else drifts up.', 'good', 3600);
+    hud.toast('Keelstone (5) anchors a build &mdash; everything else drifts up and can lift you.', 'good', 3600);
   }
 }
 
@@ -447,6 +634,10 @@ const hudView = () => ({
   glow: run.glow,
   murk: run.murk,
   lit: run.lit,
+  pearls: run.pearls,
+  pearlTotal: run.pearlTotal,
+  objective: run.objective,
+  guide: run.mode === 'play' ? run.guide : null,
   score: run.score,
   time: run.time,
   depth: Math.max(0, WORLD.water - cam.y),
@@ -489,10 +680,15 @@ function frame(now) {
 
   updateCamera(dt);
   if (run.mode === 'play' && !staged) refreshTarget();
+  else if (run.mode === 'play') updateGuide();
   view.murk = run.murk;
   view.glow = run.glow;
   view.mode = run.mode === 'paused' ? 'play' : run.mode;
   view.target = run.mode === 'play' && !staged ? run.target : null;
+  view.pearls = world.pearls;
+  view.guide = run.mode === 'play' ? run.guide : null;
+  view.objective = run.objective;
+  view.drift = world.driftBlocks();
 
   if (run.mode === 'play' || run.mode === 'paused') hud.update(hudView());
 
@@ -581,15 +777,17 @@ function stageFloat() {
   world.place(x + 4, base + 3, z + 2, SAND);
   world.place(x + 1, base + 5, z + 3, CORAL);
   for (let lift = 0; lift < 4; lift += 1) world.settle(RUN.floatInterval + 0.02);
-  for (let i = 0; i < 5; i += 1) {
-    renderer.addBubble(x + Math.random() * 3, base + 0.4 - i * 0.8, z + Math.random() * 2, 4, [0.6, 0.95, 0.9], 0.5);
+  // Pause the eased rise mid-cell so the still frame shows blocks between cells, not on them.
+  world.advanceDrift(RUN.floatRise * 0.45);
+  for (let i = 0; i < 22; i += 1) {
+    renderer.addBubble(x + 0.4 + Math.random() * 2.8, base + 0.4 - i * 0.55, z + 0.4 + Math.random() * 2.4, 3 + Math.random() * 3, [0.6, 0.95, 0.9], 0.5);
   }
 
   const at = { x: x + 1.5, y: base + 4.6, z: z + 0.5 };
   const eye = clearEye({ x: x + 8.4, y: base + 7.6, z: z + 8.4 }, at);
   stageCam = { eye, at };
   player.moveTo(eye.x, eye.y - PLAYER.eye, eye.z, 0, 0);
-  Object.assign(run, { oxygen: 61, glow: 64, murk: 23, time: 236, score: 512 });
+  Object.assign(run, { oxygen: 61, glow: 64, murk: 23, time: 236, score: 512, pearls: 3 });
   hud.toast('No anchor below &mdash; the whole raft drifts up', 'bad', 600000);
 }
 
@@ -613,9 +811,8 @@ function stageAnchor() {
   const eye = clearEye({ x: x + 6.4, y: floor + 6.4, z: z + 6.4 }, at);
   stageCam = { eye, at };
   player.moveTo(eye.x, eye.y - PLAYER.eye, eye.z, 0, 0);
-  Object.assign(run, { oxygen: 78, glow: 58, murk: 14, time: 168, score: 848, deepest: 29 });
-  const held = world.held();
-  hud.toast(`Keelstone reaches the seabed &middot; ${held.anchored}/${held.total} anchored`, 'good', 600000);
+  Object.assign(run, { oxygen: 78, glow: 58, murk: 14, time: 168, score: 848, deepest: 29, pearls: 4 });
+  hud.toast('Keelstone reaches the seabed &middot; this whole build holds', 'good', 600000);
 }
 
 function stageWin() {
@@ -631,6 +828,7 @@ function stageWin() {
     time: 428,
     score: 2210,
     deepest: 33,
+    pearls: 8,
     mode: 'win',
   });
   const beacon = world.beacons.reduce((best, b) => (b.baseY < best.baseY ? b : best), world.beacons[0]);
@@ -641,6 +839,9 @@ function stageWin() {
   player.moveTo(eye.x, eye.y - PLAYER.eye, eye.z, 0, 0);
   hud.setScreen('win', {
     lit: run.lit,
+    pearls: run.pearls,
+    pearlTotal: run.pearlTotal,
+    rank: 'Tidewarden',
     score: run.score,
     time: run.time,
     depth: run.deepest,

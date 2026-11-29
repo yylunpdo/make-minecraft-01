@@ -1,59 +1,60 @@
-// Stages the REEFRISE entry for make.fun: copies the static game and its screenshots into the
-// output directory, then writes out/dossier.json with vendor/makefun-game.ts.
+// Entry point for the make.fun submission: stage the playable entry into the output directory and
+// build the dossier the judge reads. Standard library only; the only import beyond fs and path is
+// the vendor's dossier builder, so `node main.ts` needs no install step.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-//
-// No installs and no build step: Node runs this TypeScript file as-is, importing the vendored
-// dossier builder with its .ts extension.
 
-import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { DossierError, buildDossier } from './vendor/makefun-game.ts';
+import { buildDossier } from './vendor/makefun-game.ts';
 
-/** The entry directory: the one holding game/, screenshots/ and this file. */
-const ENTRY_DIR = import.meta.dirname;
+/** Directories copied verbatim from the repo into the staged entry, in this order. */
+const STAGED = ['game', 'screenshots'] as const;
 
-/** Where the staged entry goes; relative paths are read from the entry directory. */
-const OUTPUT_DIR = resolve(ENTRY_DIR, process.env.MAKEFUN_OUTPUT_DIR ?? 'out');
-
-/**
- * How much source text the dossier may hold. The whole game fits well inside this (index.html
- * plus nine modules), so nothing is cut; the cap only keeps a runaway file from bloating it.
- */
+/** The dossier's text budget, as the platform expects. */
 const TEXT_MAX_BYTES = 256 * 1024;
 
-/** The directories staged verbatim into the output directory, under the same names. */
-const STAGED_DIRS = ['game', 'screenshots'] as const;
+const projectDir = process.cwd();
+const outDir = resolve(projectDir, process.env.MAKEFUN_OUTPUT_DIR ?? 'out');
 
-/**
- * Replace `to` with a copy of `from`. The old copy is removed first so a file deleted from the
- * entry never lingers in the output, and each entry is copied on its own so `to` stays the copy
- * of the directory rather than gaining a directory inside it.
- */
-function replaceDirectory(from: string, to: string): void {
-  rmSync(to, { recursive: true, force: true });
-  mkdirSync(to, { recursive: true });
-  for (const entry of readdirSync(from, { withFileTypes: true })) {
-    cpSync(join(from, entry.name), join(to, entry.name), { recursive: entry.isDirectory() });
+mkdirSync(outDir, { recursive: true });
+
+// Clear the old staged copies first: a file deleted from game/ must not linger in out/.
+for (const name of STAGED) {
+  rmSync(join(outDir, name), { recursive: true, force: true });
+}
+
+// Copy the sources of truth verbatim.
+for (const name of STAGED) {
+  cpSync(join(projectDir, name), join(outDir, name), { recursive: true });
+}
+
+/** Every regular file under `dir`, POSIX-style relative paths, sorted for stable output. */
+function walk(dir: string, base = dir): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walk(full, base));
+    else if (entry.isFile()) out.push(full.slice(base.length + 1));
+  }
+  return out.sort();
+}
+
+let stagedBytes = 0;
+let stagedFiles = 0;
+for (const name of STAGED) {
+  for (const file of walk(join(outDir, name))) {
+    stagedBytes += statSync(join(outDir, name, file)).size;
+    stagedFiles += 1;
   }
 }
 
-function main(): void {
-  mkdirSync(OUTPUT_DIR, { recursive: true });
-  for (const dir of STAGED_DIRS) replaceDirectory(join(ENTRY_DIR, dir), join(OUTPUT_DIR, dir));
+// The dossier is built from the staged tree, never from the working tree, so what ships is what
+// was measured.
+const dossier = buildDossier(outDir, { text_max_bytes: TEXT_MAX_BYTES });
+writeFileSync(join(outDir, 'dossier.json'), dossier);
 
-  const dossier = buildDossier(ENTRY_DIR, { text_max_bytes: TEXT_MAX_BYTES });
-  writeFileSync(join(OUTPUT_DIR, 'dossier.json'), dossier);
-  console.log(`staged ${STAGED_DIRS.join(' and ')} and wrote ${join(OUTPUT_DIR, 'dossier.json')} (${dossier.length} bytes)`);
-}
-
-try {
-  main();
-} catch (err) {
-  if (err instanceof DossierError) {
-    console.error(`the entry cannot be staged: ${err.message}`);
-    process.exitCode = 1;
-  } else {
-    throw err;
-  }
-}
+console.log(
+  `staged ${stagedFiles} files, ${stagedBytes} bytes from ${STAGED.join('/ and ')}/ -> ${outDir}`,
+);
+console.log(`dossier ${join(outDir, 'dossier.json')} (${dossier.byteLength} bytes)`);

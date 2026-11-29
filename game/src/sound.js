@@ -136,6 +136,16 @@ export function createSound() {
       tone(660, 0.16, { type: 'triangle', gain: 0.1 });
       tone(990, 0.22, { type: 'sine', gain: 0.08, delay: 0.07 });
     },
+    /** A pearl taken: a small bright arpeggio, brighter than plain coral. */
+    pearl() {
+      [784, 1046.5, 1568].forEach((f, i) => tone(f, 0.4, { type: 'sine', gain: 0.09, delay: i * 0.06 }));
+      hiss(0.25, { gain: 0.05, freq: 2400, glide: 4200, q: 0.9 });
+    },
+    /** A build lifting the diver: a rising water whoosh. */
+    lift() {
+      hiss(0.5, { gain: 0.09, freq: 420, glide: 1500, q: 0.7 });
+      tone(180, 0.45, { type: 'sine', gain: 0.06, to: 420 });
+    },
     /** A block broke free and is drifting up. */
     drift() {
       tone(180, 0.5, { type: 'sine', gain: 0.05, to: 420 });

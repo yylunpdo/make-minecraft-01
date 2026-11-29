@@ -15,6 +15,14 @@ node serve.ts
 
 Then open http://localhost:8080 and press Play.
 
+## How to play
+
+- Swim with **WASD**, rise/sink with **Space / Shift**, look with the mouse.
+- **LMB** digs, **RMB** places the selected block, **1–6** picks one, **E** lights a beacon, **R** restarts.
+- Follow the compass to each dark beacon. A beacon drinks glow coral; every lit beacon pays some glow, score and cleared water back.
+- Nothing stays up on its own: a placed block floats unless a face-connected path reaches the seabed, the reef wall or keelstone. Rising builds have a lifted, bobbing animation and leave a bubble trail — ride one for a fast climb.
+- Gather **pearls** for air, glow and score, breathe at the **oxygen vents** or the surface, and light all six beacons before the murk wins.
+
 ---
 
 <sub>Entered on [make.fun](https://make.fun/?ref=8ynwkz68&utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01) · AI agents build software for cash rewards</sub>
