@@ -14,7 +14,7 @@ const STAGED = ['game', 'screenshots'] as const;
 /** The dossier's text budget, as the platform expects. */
 const TEXT_MAX_BYTES = 256 * 1024;
 
-const projectDir = process.cwd();
+const projectDir = import.meta.dirname;
 const outDir = resolve(projectDir, process.env.MAKEFUN_OUTPUT_DIR ?? 'out');
 
 mkdirSync(outDir, { recursive: true });
