@@ -86,6 +86,13 @@ const hashTint = (x, y, z) => {
   return 0.9 + (h - Math.floor(h)) * 0.16;
 };
 
+/** The playful ease-out-back: 0 -> 1 with a small overshoot, for pops that settle. */
+function easeOutBack(x) {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Shaders.
 
@@ -729,12 +736,17 @@ export function createRenderer(canvas) {
     for (const b of game.beacons) {
       const warm = b.state === 'raised';
       const guide = !warm && game.guide?.beacon === b;
+      // v5: the instant a beacon lights, its halo pops with an ease-out-back overshoot and settles.
+      if (warm && b.__litAt === undefined) b.__litAt = clock;
+      const settle = warm && b.__litAt !== undefined ? Math.min(1, (clock - b.__litAt) / 0.55) : 1;
+      const pop = warm ? easeOutBack(settle) : 1;
+      const warmSize = 1.5 * (0.4 + 0.6 * pop) + 0.2 * Math.sin(clock * 2 + b.spin);
       gl.uniform3f(glowProg.uniform.uCenter, b.x, b.y, b.z);
       gl.uniform1f(glowProg.uniform.uSize, warm
-        ? 1.5 + 0.2 * Math.sin(clock * 2 + b.spin)
+        ? warmSize
         : (guide ? 1.75 + 0.3 * Math.sin(clock * 3.1 + b.spin) : 1.15 + 0.18 * Math.sin(clock * 2.4 + b.spin)));
       gl.uniform3f(glowProg.uniform.uColor, warm ? 0.55 : (guide ? 0.72 : 0.35), warm ? 1.0 : (guide ? 1.0 : 0.95), warm ? 0.72 : (guide ? 0.9 : 0.82));
-      gl.uniform1f(glowProg.uniform.uAlpha, warm ? 0.85 : (guide ? 1.0 : 0.65));
+      gl.uniform1f(glowProg.uniform.uAlpha, warm ? 0.5 + 0.35 * Math.min(1, pop) : (guide ? 1.0 : 0.65));
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
@@ -803,7 +815,9 @@ export function createRenderer(canvas) {
       const fz = lv.dirZ / fl;
       const rx = fz;
       const rz = -fx;
-      const pulse = 0.86 + 0.14 * Math.sin(clock * 4.2);
+      // v5: an eased heartbeat pulse rather than a linear throb (sine squared, never linear).
+      const pbeat = 0.5 + 0.5 * Math.cos(clock * 4.2);
+      const pulse = 0.88 + 0.18 * pbeat * pbeat;
       // The lure: a wide halo, a bright globe and a hot core, hung at the tip of the (now thicker)
       // stalk. Big enough to read as the creature's lamp at twenty blocks, not a distant speck.
       gl.uniform3f(glowProg.uniform.uCenter, lv.x + fx * 5.6, lv.y + 2.6, lv.z + fz * 5.6);

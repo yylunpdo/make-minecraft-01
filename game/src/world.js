@@ -281,11 +281,13 @@ export function createWorld(random, seed = 1) {
       golden += 1;
     }
 
-    // v4 MEGA pearls: three fat, amber treasures hidden on the trench floor. Bigger and richer than
+    // v4 MEGA pearls: fat, amber treasures hidden on the trench floor. Bigger and richer than
     // anything else in the atoll, and the trench's doubled oxygen drain is the price of the dive.
-    for (let m = 0; m < LIFE.megaPearls; m += 1) {
-      const angle = -0.5 + (m / LIFE.megaPearls) * Math.PI * 2 + (seed % 7) * 0.04;
-      const rr = trench.radius * (0.2 + 0.2 * m);
+    // v5: the count follows TRENCH.megas, with the ring's radii spaced so every pearl (including
+    // the last) sits well inside the trench, not on its rim.
+    for (let m = 0; m < TRENCH.megas; m += 1) {
+      const angle = -0.5 + (m / TRENCH.megas) * Math.PI * 2 + (seed % 7) * 0.04;
+      const rr = trench.radius * (0.2 + 0.14 * m);
       const px = Math.round(trench.x + Math.cos(angle) * rr);
       const pz = Math.round(trench.z + Math.sin(angle) * rr);
       if (!inside(px, 2, pz)) continue;

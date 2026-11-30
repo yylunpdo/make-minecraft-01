@@ -46,6 +46,8 @@ const state = (page) => page.evaluate(() => {
     golds: r.golds, goldTotal: r.goldTotal,
     combo: r.combo, comboBest: r.comboBest, comboClock: +r.comboClock.toFixed(2),
     lit: r.lit,
+    cratesLooted: r.cratesLooted, daredevilPasses: r.daredevilPasses,
+    megas: r.megas, megaTotal: r.megaTotal,
     carryingGlow: r.carrying[6] ?? 0,
     swift: r.swift,
     body: { x: +b.x.toFixed(2), y: +b.y.toFixed(2), z: +b.z.toFixed(2) },
@@ -291,7 +293,7 @@ if (should('d')) {
   await page.waitForFunction((target) => {
     const r = window.__reefrise.run;
     return r.score >= target || window.__reefrise.world.crateGroups().some((c) => c.looted);
-  }, first.score + 45, { timeout: T, polling: 'raf' });
+  }, first.score + 80, { timeout: T, polling: 'raf' });
   const afterFirst = await state(page);
   // Move far away, then return to the crate's current (still drifting) centre.
   await page.evaluate(() => window.__reefrise.player.moveTo(48, 20, 48));
@@ -449,6 +451,71 @@ if (should('f')) {
   if (secondPlan.passes !== end.passes) throw new Error(`second planned pass counter ${secondPlan.passes}, expected ${end.passes}`);
   if (pathShift < 5) throw new Error(`second pass reused the first line (max endpoint shift ${pathShift.toFixed(2)}, expected >= 5)`);
   if (secondPass.time <= end.time) throw new Error(`second pass began at ${secondPass.time}s, not after the first pass ended at ${end.time}s`);
+
+  // v5 DAREDEVIL: survive the second pass at a safe offset from the sweep line (8-15 blocks out,
+  // outside the 5.2 hit radius) and prove a clean close pass pays +200 and is recorded.
+  const daredevilSpot = await page.evaluate(() => {
+    const w = window.__reefrise.world;
+    const lv = window.__reefrise.run.leviathan;
+    const dx = lv.ex - lv.sx;
+    const dz = lv.ez - lv.sz;
+    const len = Math.hypot(dx, dz) || 1;
+    const ux = dx / len;
+    const uz = dz / len;
+    const px = -uz;
+    const pz = ux;
+    for (const t of [0.5, 0.4, 0.6, 0.3, 0.7]) {
+      for (const off of [10, 12, 8, 14, 15, -10, -12]) {
+        const x = Math.round(lv.sx + dx * t + px * off);
+        const z = Math.round(lv.sz + dz * t + pz * off);
+        const y = Math.round(lv.y);
+        if (x < 3 || z < 3 || x > 92 || z > 92) continue;
+        if (w.solid(x, y, z) || w.solid(x, y + 1, z)) continue;
+        return { x: x + 0.5, y, z: z + 0.5, offset: off, along: t };
+      }
+    }
+    return null;
+  });
+  if (!daredevilSpot) throw new Error('no safe daredevil spot found beside the pass line');
+  const daredevilBefore = await page.evaluate((spot) => {
+    const r = window.__reefrise;
+    r.run.oxygen = 100;
+    r.player.moveTo(spot.x, spot.y, spot.z);
+    return { score: Math.round(r.run.score), passes: r.run.daredevilPasses, time: +r.run.time.toFixed(2) };
+  }, daredevilSpot);
+  // Park the swimmer at the safe offset for the whole pass, re-anchoring each frame so no drift or
+  // knockback moves it into the body. No hit is possible from here.
+  await page.evaluate((spot) => {
+    const r = window.__reefrise;
+    const tick = () => {
+      if (r.run.mode !== 'play') return;
+      if (r.run.leviathan.state === 'passing') {
+        r.player.moveTo(spot.x, spot.y, spot.z);
+        r.run.oxygen = 100;
+      }
+      if (r.run.leviathan.state === 'passing' || r.run.leviathan.state === 'warning') requestAnimationFrame(tick);
+    };
+    tick();
+  }, daredevilSpot);
+  await page.waitForFunction(() => window.__reefrise.run.leviathan.state === 'gone', null, { timeout: T, polling: 'raf' });
+  const daredevilAfter = await page.evaluate(() => {
+    const r = window.__reefrise.run;
+    const b = window.__reefrise.player.body;
+    return {
+      score: Math.round(r.score), passes: r.daredevilPasses,
+      hit: r.leviathan.passHit, close: r.leviathan.passClose,
+      time: +r.time.toFixed(2),
+      body: { x: +b.x.toFixed(2), y: +b.y.toFixed(2), z: +b.z.toFixed(2) },
+    };
+  });
+  const daredevilDelta = daredevilAfter.score - daredevilBefore.score;
+  if (daredevilAfter.hit) throw new Error('the parked daredevil pass registered a hit');
+  if (!daredevilAfter.close) throw new Error('daredevil pass was not within range of the pass line');
+  if (daredevilAfter.passes < daredevilBefore.passes + 1) {
+    throw new Error(`daredevil bonus not awarded on a clean close pass (passes ${daredevilBefore.passes} -> ${daredevilAfter.passes})`);
+  }
+  if (daredevilDelta < 200) throw new Error(`daredevil score delta ${daredevilDelta}, expected >= 200`);
+
   out('f', {
     schedule,
     beforeTrigger,
@@ -464,6 +531,10 @@ if (should('f')) {
     },
     end: { ...end, passSeconds: +(end.time - passStart.time).toFixed(2), pearlsScattered: end.pearls - beforeTrigger.pearls },
     secondPass: { firstPath, secondPlan, beginsAt: secondPass.time, pathShift: +pathShift.toFixed(2) },
+    daredevil: {
+      spot: daredevilSpot, before: daredevilBefore, after: daredevilAfter,
+      deltaScore: daredevilDelta, bonus: 200,
+    },
   });
   await page.close();
 }
@@ -586,11 +657,11 @@ if (should('g')) {
     const afterPearl = await page.evaluate(() => ({ score: Math.round(window.__reefrise.run.score), combo: window.__reefrise.run.combo, frenzy: window.__reefrise.run.frenzyActive }));
     pearlDelta = {
       before: next, after: afterPearl, deltaScore: afterPearl.score - next.score,
-      expected: 60 * Math.min(9, next.combo + 1) * 2,
+      expected: 60 * Math.min(12, next.combo + 1) * 3,
     };
   }
   if (!frenzyState.frenzyActive || !frenzyState.view) {
-    throw new Error(`frenzy did not activate at x5: combo=${frenzyState.combo}, active=${frenzyState.frenzyActive}, view=${frenzyState.view}`);
+    throw new Error(`frenzy did not activate at x4: combo=${frenzyState.combo}, active=${frenzyState.frenzyActive}, view=${frenzyState.view}`);
   }
   if (frenzied.speed / baseline.speed < 1.15) {
     throw new Error(`frenzy speed ratio ${(frenzied.speed / baseline.speed).toFixed(2)} (${baseline.speed} -> ${frenzied.speed}), expected >= 1.15`);
@@ -679,7 +750,7 @@ if (should('h')) {
   if (!insidePoint || !outsidePoint) throw new Error('no quiet drain probe point found');
   const outside = await drainAt(outsidePoint);
   const inside = await drainAt(insidePoint);
-  if (after.score - before.score !== 300) throw new Error(`mega pearl paid ${after.score - before.score}, not 300`);
+  if (after.score - before.score !== 400) throw new Error(`mega pearl paid ${after.score - before.score}, not 400`);
   if (Math.abs((after.oxygen - before.oxygen) + 2.1 * dtMega - 40) > 2) throw new Error('mega pearl did not pay ~+40 oxygen');
   if (!after.inTrench) throw new Error('mega pearl was not collected inside the trench');
   if (inside.rate / outside.rate < 1.7 || inside.rate / outside.rate > 2.3) throw new Error(`trench drain ratio ${(inside.rate / outside.rate).toFixed(2)}, not ~2`);
@@ -791,10 +862,13 @@ if (should('j')) {
     return {
       score: Math.round(r.score), mode: r.mode, lit: r.lit, tidecaller: r.tidecaller,
       pearls: r.pearls, deepest: +r.deepest.toFixed(2), time: +r.time.toFixed(2), swift: r.swift,
+      oxygen: +r.oxygen.toFixed(2),
       endRank: document.getElementById('end-rank')?.textContent ?? null,
     };
   });
-  const expected = 150 + 500 + after.pearls * 25 + (after.swift ? 300 : 0) + Math.round(after.deepest * 2);
+  // v5: a win at full-ish air also pays PRISTINE (+400), so it is part of the expected delta.
+  const expected = 150 + 500 + after.pearls * 25 + (after.swift ? 300 : 0) + Math.round(after.deepest * 2)
+    + (after.oxygen >= 90 ? 400 : 0);
   const delta = after.score - before.score;
   if (after.mode !== 'win' || after.tidecaller !== true) throw new Error('tidecaller finale did not fire');
   if (delta !== expected) throw new Error(`tidecaller delta ${delta} != expected ${expected}`);
@@ -805,8 +879,8 @@ if (should('j')) {
   await page.close();
 }
 
-// (e) Collect every pearl and all three mega pearls, light all six beacons, reach the win screen;
-// check Swift Tide, Tidecaller rank and a v4 score above the v3 baseline (5460).
+// (e) v5 full run: every pearl, all FIVE mega pearls and all four crates, then all six beacons;
+// check Swift Tide, the Hoard + Pristine bonuses, Tidecaller rank and a score above v4's 8705.
 if (should('e')) {
   const page = await openRun();
   // Isolate the deterministic win path from the creature's timing; f and j test the leviathan.
@@ -845,6 +919,31 @@ if (should('e')) {
     await page.waitForFunction((target) => window.__reefrise.run.megas > target, n, { timeout: T, polling: 'raf' });
   }
   const afterMegas = await state(page);
+  if (afterMegas.megas !== afterMegas.megaTotal || afterMegas.megas !== 5) {
+    throw new Error(`v5 mega run collected ${afterMegas.megas} / ${afterMegas.megaTotal}, expected 5 / 5`);
+  }
+  // v5: burst all four crates so the HOARD bonus is really earned by the full run.
+  const crateTotal = await page.evaluate(() => window.__reefrise.world.crateGroups().length);
+  for (let i = 0; i < crateTotal; i += 1) {
+    const c = await page.evaluate(() => {
+      const q = window.__reefrise.world.crateGroups().find((g) => !g.looted);
+      return q ? { id: q.id, x: q.x, y: q.y, z: q.z } : null;
+    });
+    if (!c) break;
+    await page.evaluate(({ x, y, z }) => {
+      const r = window.__reefrise;
+      r.run.oxygen = 100;
+      r.player.moveTo(x, y - r.player.body.height * 0.5, z);
+    }, c);
+    await page.waitForFunction((id) => {
+      const g = window.__reefrise.world.crateGroups().find((q) => q.id === id);
+      return !g || g.looted;
+    }, c.id, { timeout: T, polling: 'raf' });
+  }
+  const afterCrates = await state(page);
+  if (afterCrates.cratesLooted !== 4) {
+    throw new Error(`looted ${afterCrates.cratesLooted} of ${crateTotal} crates, expected all 4`);
+  }
   const litSteps = [];
   for (const b of beacons) {
     const before = await page.evaluate(({ x, y, z }) => {
@@ -871,16 +970,30 @@ if (should('e')) {
     };
   });
   const finalRun = await state(page);
-  if (end.mode !== 'win') throw new Error('v4 win path did not finish');
+  if (end.mode !== 'win') throw new Error('v5 win path did not finish');
   if (!/Tidecaller/.test(end.endRank ?? '')) throw new Error(`rank is not Tidecaller: ${end.endRank}`);
-  if (Number(end.endScore) <= 5460) throw new Error(`v4 score ${end.endScore} is not above the v3 score 5460`);
+  if (Number(end.endScore) <= 8705) throw new Error(`v5 score ${end.endScore} is not above the v4 score 8705`);
+  if (!/Hoard/.test(end.endLine ?? '')) throw new Error(`end line does not mention the Hoard bonus: ${end.endLine}`);
+  if (!/Pristine/.test(end.endLine ?? '')) throw new Error(`end line does not mention the Pristine bonus: ${end.endLine}`);
   out('e', {
     afterPearls: { pearls: afterPearls.pearls, pearlTotal: afterPearls.pearlTotal, golds: afterPearls.golds, goldTotal: afterPearls.goldTotal, comboBest: afterPearls.comboBest, score: afterPearls.score, typesAt: afterPearls.time },
     afterMegas: { megas: afterMegas.megas, megaTotal: afterMegas.megaTotal, score: afterMegas.score, oxygen: afterMegas.oxygen },
+    afterCrates: { cratesLooted: afterCrates.cratesLooted, crateTotal, score: afterCrates.score },
     litSteps,
     finalRun,
     end,
-    versusV3: { v3: 5460, v4: Number(end.endScore), delta: Number(end.endScore) - 5460 },
+    bonuses: {
+      pearlBonus: finalRun.pearls * 25,
+      depth: Math.round(finalRun.deepest * 2),
+      megas: afterMegas.megas * 400,
+      crateLoot: afterCrates.cratesLooted * 80,
+      hoard: afterCrates.cratesLooted >= 4 ? 400 : 0,
+      pristine: finalRun.oxygen >= 90 ? 400 : 0,
+      swift: finalRun.swift ? 300 : 0,
+      beacons: finalRun.lit * 150,
+    },
+    versusV4: { v4: 8705, v5: Number(end.endScore), delta: Number(end.endScore) - 8705 },
+    rank: end.endRank,
   });
   await page.close();
 }

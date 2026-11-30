@@ -6,6 +6,8 @@
 
 REEFRISE: a sunken-atoll voxel game whose loose builds float up. Swim a first-person diver through a drowned atoll, light six beacons before the murk swallows the reef, and mind your oxygen — buoyancy, not gravity, decides what stays and what rises.
 
+**v5:** five trench mega pearls at +400 each, a 10s pearl combo capped at x12, a x3 Frenzy that opens at a x4 chain, crates worth +80 with a +400 **Hoard** for bursting all four, a +400 **Pristine** for surfacing with 90+ air, and a +200 **Daredevil** for an untouched close pass — target playtest score above v4's 8,705.
+
 ## Run it
 
 ```sh

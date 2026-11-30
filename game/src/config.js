@@ -105,8 +105,9 @@ export const RUN = {
   liftSpeed: 3.2, // upward shove the swimmer gets from a rising build
   liftRange: 2.2,
   // v3: pearl combo chain. A pearl taken inside the window keeps the chain alive.
-  comboWindow: 8,
-  comboMax: 9,
+  // v5: a longer window and a higher cap reward a fast, greedy pearl run.
+  comboWindow: 10,
+  comboMax: 12,
   // v3: golden pearls, hidden near the dark seabed. Flat bonuses, richer than a plain pearl.
   goldScore: 150,
   goldOxygen: 25,
@@ -117,7 +118,7 @@ export const RUN = {
   updraftRadius: 1.75,
   // v3: a floating crate bursts into loot on first contact.
   crateLootGlow: 22,
-  crateLootScore: 45,
+  crateLootScore: 80,
   crateLootBlocks: 2,
   crateLootRange: 2.15,
   // v3: beating the atoll under this many seconds pays the Swift Tide bonus.
@@ -125,6 +126,13 @@ export const RUN = {
   swiftBonus: 300,
   // v4 finale: light the sixth beacon while the leviathan is near and the reef answers back.
   tidecallerBonus: 500,
+  // v5 bonus objectives: burst every crate, surface with air to spare, and survive a close pass.
+  hoardBonus: 400, // every crate looted by the time the reef is lit
+  pristineBonus: 400, // winning with this much oxygen still in the tank or more
+  pristineOxygen: 90,
+  daredevilBonus: 200, // one clean pass close to the leviathan's line, twice a run at most
+  daredevilRange: 20, // blocks: the swimmer must be this near the pass line at some point
+  daredevilMax: 2,
   // v3 "golden opening": a six-block loose tower climbs into view in the first five seconds, and
   // a golden pearl sits in an updraft column on the line to the first beacon.
   openingCascadeBlocks: 6,
@@ -159,24 +167,24 @@ export const LEVIATHAN = {
   wakeRadius: 1.1, // wake bubbles around the tail
 };
 
-/** v4 FRENZY: a x5 pearl chain opens a short speed-and-score surge, refreshed while the chain lives. */
+/** v4 FRENZY: a x4 pearl chain opens a short speed-and-score surge, refreshed while the chain lives. */
 export const FRENZY = {
-  triggerCombo: 5,
+  triggerCombo: 4,
   duration: 10, // seconds, refreshed while comboClock is alive
   speed: 1.35, // swim speed multiplier
-  scoreMult: 2, // plain pearls only; golden and mega pearls stay flat
+  scoreMult: 3, // plain pearls only; golden and mega pearls stay flat
   heartbeat: 0.8, // seconds between heartbeats while active
 };
 
-/** v4 THE TRENCH: a deep, dark bowl at the atoll's edge hiding three mega pearls. */
+/** v4 THE TRENCH: a deep, dark bowl at the atoll's edge hiding five mega pearls. */
 export const TRENCH = {
   centerRadius: 43, // from the atoll's centre to the trench's centre
   radius: 13, // the trench's own radius
   depth: 13, // how far the floor drops at the trench's centre
   oxygenMult: 2, // oxygen drains this much faster inside
   minBeacons: 4, // after this many beacons the compass points at a mega pearl
-  megas: 3,
-  megaScore: 300,
+  megas: 5,
+  megaScore: 400,
   megaOxygen: 40,
   megaGlow: 20,
   clear: 2, // blocks of clearance carved around each mega pearl
@@ -191,5 +199,5 @@ export const TIDE = {
 /** How many oxygen vents, glow-crystal outcrops, pearls, crates, updrafts and beacons a world hides. */
 export const LIFE = {
   vents: 9, crystals: 26, beacons: 6, pearls: 10, goldenPearls: 3, crates: 4, updrafts: 3,
-  megaPearls: 3,
+  megaPearls: 5,
 };

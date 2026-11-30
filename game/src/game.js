@@ -3,8 +3,8 @@
 // it to the seabed, the reef wall or keelstone. Light the beacons with glow before the air or the
 // murk wins. Everything here talks to the modules beside it; the renderer only ever reads `view`.
 import {
-  AIR, BASALT, BLOCKS, CARRY_MAX, CORAL, DARK, FRENZY, GLOW, HOTBAR, LEVIATHAN, PLAYER, REEF, RUN,
-  SAND, STEP, TIDE, TRENCH, WORLD,
+  AIR, BASALT, BLOCKS, CARRY_MAX, CORAL, DARK, FRENZY, GLOW, HOTBAR, LEVIATHAN, LIFE, PLAYER, REEF,
+  RUN, SAND, STEP, TIDE, TRENCH, WORLD,
 } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld } from './world.js';
@@ -103,6 +103,9 @@ function newRun() {
     combo: 0,
     comboBest: 0,
     comboClock: 0,
+    // v5: crates burst this run and clean close passes survived.
+    cratesLooted: 0,
+    daredevilPasses: 0,
     // v4: frenzy, the trench, the tide and the leviathan.
     frenzy: 0,
     frenzyActive: false,
@@ -127,6 +130,9 @@ function newRun() {
       t: 0,
       wakeClock: 0,
       passedToast: false,
+      // v5 DAREDEVIL: latched for the current pass.
+      passClose: false,
+      passHit: false,
     },
     opening,
     openingPearl: opening.pearl,
@@ -218,6 +224,25 @@ function planLeviathan(lv) {
 
 const leviathanDistance = (lv, x, y, z) => Math.hypot(lv.x - x, lv.y - y, lv.z - z);
 
+/**
+ * v5: how far a point sits from the leviathan's current pass line (the infinite line it sweeps
+ * along, at the sweep's nominal height). Used only to decide whether a clean pass counts as a
+ * daredevil near-miss.
+ */
+function leviathanLineDistance(lv, x, y, z) {
+  const dx = lv.ex - lv.sx;
+  const dz = lv.ez - lv.sz;
+  const len = Math.hypot(dx, dz) || 1;
+  const ux = dx / len;
+  const uz = dz / len;
+  const vx = x - lv.sx;
+  const vz = z - lv.sz;
+  const along = vx * ux + vz * uz;
+  const px = vx - along * ux;
+  const pz = vz - along * uz;
+  return Math.hypot(px, y - LEVIATHAN.y, pz);
+}
+
 /** True while the leviathan is near enough to pay the Tidecaller finale bonus. */
 function leviathanNear() {
   const lv = run.leviathan;
@@ -263,6 +288,8 @@ function updateLeviathan(dt) {
       lv.pearlsScattered = 0;
       lv.wakeClock = 0;
       lv.passedToast = false;
+      lv.passClose = false;
+      lv.passHit = false;
     }
     return;
   }
@@ -307,11 +334,14 @@ function updateLeviathan(dt) {
   }
 
   // Contact: a hard shove, a lungful lost, three seconds of immunity. Never a death.
+  const bx = player.body.x;
+  const by = player.body.y + player.body.height * 0.5;
+  const bz = player.body.z;
+  // v5 DAREDEVIL: latch whether the swimmer spent this pass near the line, and whether it hit.
+  if (leviathanLineDistance(lv, bx, by, bz) <= RUN.daredevilRange) lv.passClose = true;
   if (run.leviathanImmune <= 0) {
-    const bx = player.body.x;
-    const by = player.body.y + player.body.height * 0.5;
-    const bz = player.body.z;
     if (leviathanDistance(lv, bx, by, bz) < LEVIATHAN.hitRadius) {
+      lv.passHit = true;
       let ax = bx - lv.x;
       let az = bz - lv.z;
       const len = Math.hypot(ax, az) || 1;
@@ -334,6 +364,13 @@ function updateLeviathan(dt) {
     lv.stateAt = run.time;
     lv.nextAt = run.time + LEVIATHAN.interval;
     lv.passes += 1;
+    // v5 DAREDEVIL: a close, untouched pass pays, twice a run at most.
+    if (lv.passClose && !lv.passHit && run.daredevilPasses < RUN.daredevilMax) {
+      run.daredevilPasses += 1;
+      run.score += RUN.daredevilBonus;
+      popText(`DAREDEVIL +${RUN.daredevilBonus}`, bx, by + 1.1, bz, 'mega');
+      hud.toast(`Daredevil &middot; +${RUN.daredevilBonus} for a close pass, untouched`, 'good', 3200);
+    }
     hud.banner('THE WATER STILLS', 'calm', 1500);
   }
 }
@@ -346,7 +383,7 @@ function updateFrenzy(dt) {
     run.frenzyClock = FRENZY.heartbeat;
     sound.frenzy();
     hud.banner('FRENZY!', 'frenzy', 2200);
-    hud.toast('FRENZY &mdash; x2 pearl score and a faster swim', 'good', 2800);
+    hud.toast(`FRENZY &mdash; x${FRENZY.scoreMult} pearl score and a faster swim`, 'good', 2800);
   }
   if (!run.frenzyActive) return;
   if (run.comboClock > 0) run.frenzy = Math.max(run.frenzy, FRENZY.duration);
@@ -785,6 +822,7 @@ function collectCrates() {
     const dz = crate.z - body.z;
     if (dx * dx + dy * dy + dz * dz > range) continue;
     if (!world.lootCrate(crate.id)) continue;
+    run.cratesLooted += 1;
     run.glow = Math.min(RUN.glowMax, run.glow + RUN.crateLootGlow);
     run.carrying[GLOW] = Math.min(CARRY_MAX, (run.carrying[GLOW] ?? 0) + RUN.crateLootBlocks);
     run.score += RUN.crateLootScore;
@@ -821,6 +859,17 @@ function endRun(kind, reason) {
     run.score += run.pearls * 25;
     run.swift = run.time < RUN.swiftTime;
     if (run.swift) run.score += RUN.swiftBonus;
+    // v5: HOARD for bursting every crate, PRISTINE for surfacing with air to spare.
+    const hoard = run.cratesLooted >= LIFE.crates;
+    if (hoard) {
+      run.score += RUN.hoardBonus;
+      line += ` Hoard: +${RUN.hoardBonus} with all ${LIFE.crates} crates burst open.`;
+    }
+    const pristine = run.oxygen >= RUN.pristineOxygen;
+    if (pristine) {
+      run.score += RUN.pristineBonus;
+      line += ` Pristine: +${RUN.pristineBonus} for surfacing with air to spare.`;
+    }
     const everyPearl = run.pearls >= run.pearlTotal;
     const everyMega = run.megas >= run.megaTotal;
     if (everyPearl && everyMega && run.swift) rank = 'Tidecaller';

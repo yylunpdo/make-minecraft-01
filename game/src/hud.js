@@ -1,7 +1,7 @@
 // The HUD: three meters (oxygen, glow, murk), the six beacon pips, score, clock and depth, the
 // aim prompt, a one-line toast and the block palette. All of it is plain DOM the game writes to
 // once a frame, plus the screen switch between the title, the dive, the pause and the two endings.
-import { BLOCKS, HOTBAR, RUN } from './config.js';
+import { BLOCKS, FRENZY, HOTBAR, RUN } from './config.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -159,10 +159,20 @@ export function createHud() {
       els.golds.textContent = `${view.golds ?? 0} / ${view.goldTotal ?? 0}`;
       els.megas.textContent = `${view.megas ?? 0} / ${view.megaTotal ?? 0}`;
 
-      // v4 FRENZY: the edge pulse and the combo panel's glow ride the same state.
+      // v4 FRENZY: the edge pulse and the combo panel's glow ride the same state. v5 adds a
+      // heartbeat on the combo panel itself, one eased beat per FRENZY.heartbeat (never linear).
       const frenzy = Boolean(view.frenzyActive);
       els.hud.classList.toggle('frenzy', frenzy);
       els.frenzyVignette.classList.toggle('on', frenzy);
+      if (frenzy && (view.combo ?? 0) >= 2) {
+        const phase = ((performance.now() * 0.001) % FRENZY.heartbeat) / FRENZY.heartbeat;
+        const beat = Math.pow(Math.max(0, Math.sin(phase * Math.PI * 2)), 3);
+        els.combo.style.transform = `scale(${1 + beat * 0.055})`;
+        els.combo.style.boxShadow = `0 0 ${18 + beat * 16}px rgba(255,180,80,${0.14 + beat * 0.2})`;
+      } else if (els.combo.style.transform) {
+        els.combo.style.transform = '';
+        els.combo.style.boxShadow = '';
+      }
 
       // v4 leviathan: a compass marker on its bearing while it warns and passes.
       const lv = view.leviathan;
@@ -175,7 +185,7 @@ export function createHud() {
 
       // The combo chain: shown once it multiplies, with its countdown draining beside it.
       const combo = view.combo ?? 0;
-      const span = view.comboWindow || 8;
+      const span = view.comboWindow || RUN.comboWindow;
       const left = Math.max(0, view.comboClock ?? 0);
       els.combo.classList.toggle('on', combo >= 2 && left > 0);
       els.comboValue.textContent = `x${Math.max(1, combo)}`;
