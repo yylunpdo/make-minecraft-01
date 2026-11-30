@@ -90,9 +90,10 @@ export function createPlayer(spawn) {
 
   /**
    * Advance one fixed step. `wish` is { forward, strafe, up } in -1..1, already in the world's frame
-   * of the swimmer's yaw; `dt` is the fixed step. Returns the move that happened, for sounds.
+   * of the swimmer's yaw; `dt` is the fixed step; `speedScale` is the v4 frenzy's swim multiplier.
+   * Returns the move that happened, for sounds.
    */
-  function update(dt, world, wish) {
+  function update(dt, world, wish, speedScale = 1) {
     const cos = Math.cos(body.yaw);
     const sin = Math.sin(body.yaw);
     // Forward is -z at yaw 0, matching the renderer's camera basis.
@@ -113,9 +114,10 @@ export function createPlayer(spawn) {
     body.vz *= drag;
     body.vy *= drag;
     body.vy += 0.55 * dt; // a gentle lift, so standing still still floats you up a little
+    const maxSpeed = PLAYER.maxSpeed * speedScale;
     const speed = Math.hypot(body.vx, body.vy, body.vz);
-    if (speed > PLAYER.maxSpeed) {
-      const k = PLAYER.maxSpeed / speed;
+    if (speed > maxSpeed) {
+      const k = maxSpeed / speed;
       body.vx *= k;
       body.vy *= k;
       body.vz *= k;

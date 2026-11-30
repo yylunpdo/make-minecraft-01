@@ -10,6 +10,9 @@ export function createHud() {
   const els = {
     hud: $('hud'),
     vignette: $('vignette'),
+    frenzyVignette: $('frenzy-vignette'),
+    banner: $('banner'),
+    leviathanMarker: $('leviathan-marker'),
     oxyMeter: $('oxy-meter'),
     oxyFill: $('oxy-fill'),
     oxyValue: $('oxy-value'),
@@ -24,6 +27,7 @@ export function createHud() {
     comboValue: $('combo-value'),
     comboClock: $('combo-clock'),
     golds: $('golds'),
+    megas: $('megas'),
     objectiveText: $('objective-text'),
     compass: $('compass'),
     compassNeedle: $('compass-needle'),
@@ -53,6 +57,7 @@ export function createHud() {
     endTime: $('end-time'),
     endDepth: $('end-depth'),
     endCombo: $('end-combo'),
+    endMegas: $('end-megas'),
   };
 
   // Six beacon pips, built once.
@@ -85,6 +90,7 @@ export function createHud() {
   });
 
   let toastTimer = 0;
+  let bannerTimer = 0;
   let comboPopTimer = 0;
   let lastSlot = -1;
   let lastPrompt = null;
@@ -114,6 +120,7 @@ export function createHud() {
         els.endLine.textContent = data?.line ?? '';
         els.endBeacons.textContent = `${data?.lit ?? 0} / ${RUN.beaconsToWin}`;
         els.endPearls.textContent = `${data?.pearls ?? 0} / ${data?.pearlTotal ?? 0}`;
+        els.endMegas.textContent = `${data?.megas ?? 0} / ${data?.megaTotal ?? 0}`;
         els.endRank.textContent = data?.rank ? `rank · ${data.rank}` : '';
         els.endScore.textContent = String(data?.score ?? 0);
         els.endTime.textContent = formatTime(data?.time ?? 0);
@@ -150,6 +157,21 @@ export function createHud() {
       }
       els.pearls.textContent = `${view.pearls ?? 0} / ${view.pearlTotal ?? 0}`;
       els.golds.textContent = `${view.golds ?? 0} / ${view.goldTotal ?? 0}`;
+      els.megas.textContent = `${view.megas ?? 0} / ${view.megaTotal ?? 0}`;
+
+      // v4 FRENZY: the edge pulse and the combo panel's glow ride the same state.
+      const frenzy = Boolean(view.frenzyActive);
+      els.hud.classList.toggle('frenzy', frenzy);
+      els.frenzyVignette.classList.toggle('on', frenzy);
+
+      // v4 leviathan: a compass marker on its bearing while it warns and passes.
+      const lv = view.leviathan;
+      const lvOn = Boolean(lv) && (lv.state === 'warning' || lv.state === 'passing');
+      els.leviathanMarker.classList.toggle('on', lvOn);
+      if (lvOn && typeof lv.angle === 'number') {
+        const t = Math.max(-1, Math.min(1, lv.angle / (Math.PI * 0.5)));
+        els.leviathanMarker.style.left = `${50 + t * 40}%`;
+      }
 
       // The combo chain: shown once it multiplies, with its countdown draining beside it.
       const combo = view.combo ?? 0;
@@ -227,6 +249,20 @@ export function createHud() {
       els.beaconCount.classList.remove('pop');
       void els.beaconCount.offsetWidth;
       els.beaconCount.classList.add('pop');
+    },
+
+    /**
+     * v4: a top-centre banner for the leviathan warning, the strike, FRENZY and TIDECALLER. It enters
+     * with the motion personality of its tone (ease-in-out for the calm warning, ease-out-back for the
+     * playful ones) and never travels more than a few pixels of the screen.
+     */
+    banner(text, tone = 'warn', ms = 2400) {
+      els.banner.textContent = text;
+      els.banner.className = `banner ${tone}`;
+      void els.banner.offsetWidth;
+      els.banner.classList.add('on');
+      clearTimeout(bannerTimer);
+      bannerTimer = setTimeout(() => els.banner.classList.remove('on'), ms);
     },
 
     /** A one-line message above the hotbar. `ms` can be long for staged screenshots. */

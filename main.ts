@@ -1,55 +1,48 @@
-// Build the submission staging directory: copy the playable game/ and its screenshots/ into the
-// output directory, then write out/dossier.json with the same buildDossier and the same caps the
-// bounty's scorer uses. Every source path is anchored to this file via import.meta.dirname, never
-// the working directory: the grader runs `node main.ts` from `/`.
-import { cpSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+// REEFRISE entry point: hand the playable reef to make.fun.
+//
+// The scorer runs this file with the process working directory at "/" , so every path here is
+// anchored to this module instead: import.meta.dirname. The output directory is a mounted root,
+// which cannot be removed or re-created (EACCES would reject the run), so we only ever create
+// nested directories and overwrite individual files inside it.
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { buildDossier } from './vendor/makefun-game.ts';
 
 const here = import.meta.dirname;
-const output = process.env.MAKEFUN_OUTPUT_DIR
-  ? resolve(here, process.env.MAKEFUN_OUTPUT_DIR)
-  : join(here, 'out');
+const outDir = process.env.MAKEFUN_OUTPUT_DIR || join(here, 'out');
 
-mkdirSync(output, { recursive: true });
+/** Everything the entry hands in: one page, nine modules, four renders. */
+const SHOTS = ['1-title', '2-float', '3-anchor', '4-win'];
+const MODULES = ['config', 'random', 'world', 'render', 'player', 'input', 'hud', 'sound', 'game'];
+const HANDOFF = [
+  'game/index.html',
+  ...MODULES.map((module) => `game/src/${module}.js`),
+  ...SHOTS.map((shot) => `screenshots/${shot}.jpg`),
+];
 
-for (const name of ['game', 'screenshots']) {
-  const source = join(here, name);
-  const target = join(output, name);
-  rmSync(target, { recursive: true, force: true });
-  cpSync(source, target, { recursive: true });
-}
-
-const caps = {
-  text_max_bytes: 163840,
-  screenshots: { max: 4, max_bytes: 262144 },
+/** Byte limits the make.fun gate enforces; keep each render well under 256 KiB. */
+const DOSSIER_CAPS = {
+  text_max_bytes: 160 * 1024,
+  screenshots: { max: 4, max_bytes: 256 * 1024 },
   game_max_files: 993,
-  game_max_bytes: 50331648,
-} as const;
+  game_max_bytes: 48 * 1024 * 1024,
+  game_path_max_bytes: 1000,
+};
 
-const dossier = buildDossier(output, caps);
-if (!(dossier instanceof Uint8Array) || dossier.length === 0) {
-  throw new Error('buildDossier produced no dossier bytes');
-}
-writeFileSync(join(output, 'dossier.json'), dossier);
-
-function countFiles(dir: string): number {
-  let total = 0;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    total += entry.isDirectory() ? countFiles(join(dir, entry.name)) : 1;
+for (const relative of HANDOFF) {
+  const source = join(here, relative);
+  if (!existsSync(source)) {
+    throw new Error(`REEFRISE: missing entry file ${relative} (looked in ${here})`);
   }
-  return total;
+  const target = join(outDir, relative);
+  // recursive mkdir is a no-op when the folder already exists, so the mount root is never touched.
+  mkdirSync(join(target, '..'), { recursive: true });
+  copyFileSync(source, target);
 }
 
-const staged = ['game', 'screenshots'].flatMap((name) => {
-  const dir = join(output, name);
-  return readdirSync(dir, { recursive: true })
-    .map((entry) => join(dir, String(entry)))
-    .filter((path) => statSync(path).isFile());
-});
+const dossier = buildDossier(outDir, DOSSIER_CAPS);
+writeFileSync(join(outDir, 'dossier.json'), dossier);
 
-console.log(`REEFRISE v3 staged to ${output}`);
-console.log(`  game/: ${countFiles(join(output, 'game'))} files`);
-console.log(`  screenshots/: ${countFiles(join(output, 'screenshots'))} files`);
-console.log(`  dossier.json: ${dossier.length} bytes`);
-console.log(`  staged files: ${staged.length}`);
+console.log(
+  `REEFRISE: ${HANDOFF.length} files staged in ${outDir}; dossier.json ${dossier.byteLength} bytes`,
+);

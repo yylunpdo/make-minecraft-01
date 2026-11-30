@@ -3,7 +3,8 @@
 // it to the seabed, the reef wall or keelstone. Light the beacons with glow before the air or the
 // murk wins. Everything here talks to the modules beside it; the renderer only ever reads `view`.
 import {
-  AIR, BASALT, BLOCKS, CARRY_MAX, CORAL, DARK, GLOW, HOTBAR, PLAYER, REEF, RUN, SAND, STEP, WORLD,
+  AIR, BASALT, BLOCKS, CARRY_MAX, CORAL, DARK, FRENZY, GLOW, HOTBAR, LEVIATHAN, PLAYER, REEF, RUN,
+  SAND, STEP, TIDE, TRENCH, WORLD,
 } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld } from './world.js';
@@ -55,6 +56,13 @@ const view = {
   drift: [],
   target: null,
   mode: 'title',
+  // v4: the creature, the deep zone, the frenzy state and the mega pearls.
+  leviathan: null,
+  inTrench: false,
+  frenzy: 0,
+  frenzyActive: false,
+  megas: [],
+  megaTotal: 0,
 };
 const cam = view.camera;
 let staged = false;
@@ -90,9 +98,36 @@ function newRun() {
     pearlTotal: world.pearls.length,
     golds: 0,
     goldTotal: world.pearls.filter((p) => p.gold).length,
+    megas: 0,
+    megaTotal: world.megaPearls.length,
     combo: 0,
     comboBest: 0,
     comboClock: 0,
+    // v4: frenzy, the trench, the tide and the leviathan.
+    frenzy: 0,
+    frenzyActive: false,
+    frenzyClock: 0,
+    inTrench: false,
+    tideClock: TIDE.interval,
+    tideRushes: 0,
+    tidecaller: false,
+    leviathanImmune: 0,
+    leviathan: {
+      state: 'idle',
+      x: 0,
+      y: LEVIATHAN.y,
+      z: 0,
+      dirX: 1,
+      dirZ: 0,
+      nextAt: LEVIATHAN.firstPass,
+      passes: 0,
+      pearlsScattered: 0,
+      warnAt: 0,
+      stateAt: 0,
+      t: 0,
+      wakeClock: 0,
+      passedToast: false,
+    },
     opening,
     openingPearl: opening.pearl,
     updraft: 0,
@@ -116,6 +151,12 @@ function newRun() {
   view.crates = world.crateGroups();
   view.murk = run.murk;
   view.glow = run.glow;
+  view.leviathan = run.leviathan;
+  view.megas = world.megaPearls;
+  view.megaTotal = run.megaTotal;
+  view.inTrench = false;
+  view.frenzy = 0;
+  view.frenzyActive = false;
   staged = false;
   stageCam = null;
   const c = player.camera();
@@ -149,6 +190,225 @@ function forwardOf(camera) {
 
 function wrapAngle(a) {
   return ((a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+}
+
+// ---------------------------------------------------------------------------------------------
+// v4: the leviathan, frenzy, the trench and the tide
+
+/** Plan one sweep: a new straight line across the atoll on each pass, offset from the lagoon's centre. */
+function planLeviathan(lv) {
+  const angle = 0.6 + lv.passes * 0.85;
+  const dirX = Math.cos(angle);
+  const dirZ = Math.sin(angle);
+  const ox = -dirZ * LEVIATHAN.offset;
+  const oz = dirX * LEVIATHAN.offset;
+  const half = WORLD.w * 0.5 + LEVIATHAN.startPad;
+  const cx = WORLD.w / 2 + ox;
+  const cz = WORLD.d / 2 + oz;
+  lv.dirX = dirX;
+  lv.dirZ = dirZ;
+  lv.sx = cx - dirX * half;
+  lv.sz = cz - dirZ * half;
+  lv.ex = cx + dirX * half;
+  lv.ez = cz + dirZ * half;
+  lv.x = lv.sx;
+  lv.z = lv.sz;
+  lv.y = LEVIATHAN.y;
+}
+
+const leviathanDistance = (lv, x, y, z) => Math.hypot(lv.x - x, lv.y - y, lv.z - z);
+
+/** True while the leviathan is near enough to pay the Tidecaller finale bonus. */
+function leviathanNear() {
+  const lv = run.leviathan;
+  if (lv.state === 'passing' || lv.state === 'warning') return true;
+  return leviathanDistance(lv, player.body.x, player.body.y + player.body.height * 0.5, player.body.z) < 25;
+}
+
+/** Drop one normal pearl into the creature's wake (combo fuel, never part of the pearl total). */
+function scatterWakePearl(lv) {
+  const i = lv.pearlsScattered;
+  if (i >= LEVIATHAN.pearlScatter) return;
+  const back = 5 + i * 1.6;
+  const side = Math.sin(i * 1.7 + lv.passes) * 4.5;
+  const px = clamp(lv.x - lv.dirX * back - lv.dirZ * side, 2, WORLD.w - 3);
+  const pz = clamp(lv.z - lv.dirZ * back + lv.dirX * side, 2, WORLD.d - 3);
+  let py = clamp(Math.round(lv.y + Math.sin(i * 2.1) * 3), 8, WORLD.water - 4);
+  while (py > 4 && world.solid(Math.floor(px), py, Math.floor(pz))) py -= 1;
+  const pearl = { x: px + 0.5, y: py + 0.5, z: pz + 0.5, taken: false, phase: 0.7 + i };
+  world.pearls.push(pearl);
+  lv.pearlsScattered += 1;
+  renderer.burst(pearl.x, pearl.y, pearl.z, [1, 0.94, 0.78], 10, 1.8);
+}
+
+/** Idle -> warning -> passing -> gone. The pass is the only part that touches the world. */
+function updateLeviathan(dt) {
+  const lv = run.leviathan;
+  run.leviathanImmune = Math.max(0, run.leviathanImmune - dt);
+  if (lv.state === 'idle' || lv.state === 'gone') {
+    if (run.time >= lv.nextAt) {
+      lv.state = 'warning';
+      lv.stateAt = run.time;
+      lv.warnAt = run.time;
+      planLeviathan(lv);
+      sound.leviathanWarn();
+      hud.banner('SOMETHING HUGE APPROACHES', 'warn', (LEVIATHAN.warn + 1.2) * 1000);
+    }
+    return;
+  }
+  if (lv.state === 'warning') {
+    if (run.time - lv.stateAt >= LEVIATHAN.warn) {
+      lv.state = 'passing';
+      lv.stateAt = run.time;
+      lv.pearlsScattered = 0;
+      lv.wakeClock = 0;
+      lv.passedToast = false;
+    }
+    return;
+  }
+  if (lv.state !== 'passing') return;
+
+  const t = Math.min(1, (run.time - lv.stateAt) / LEVIATHAN.passTime);
+  lv.t = t;
+  lv.x = lv.sx + (lv.ex - lv.sx) * t;
+  lv.z = lv.sz + (lv.ez - lv.sz) * t;
+  lv.y = LEVIATHAN.y + Math.sin(t * Math.PI * 2 + lv.passes) * LEVIATHAN.yWobble;
+
+  // Pearls fall into the wake as the body passes.
+  while (lv.pearlsScattered < LEVIATHAN.pearlScatter
+    && t >= LEVIATHAN.scatterStart + lv.pearlsScattered * LEVIATHAN.scatterStep) {
+    scatterWakePearl(lv);
+  }
+  // Loose builds in the body's path are shoved up one cell.
+  for (const rise of world.shoveNear(lv.x, lv.y, lv.z, LEVIATHAN.shoveRadius)) {
+    renderer.burst(rise.x + 0.5, rise.y + 0.4, rise.z + 0.5, [0.6, 0.95, 0.9], 5, 1.6);
+  }
+  // A bubble wake behind the tail.
+  lv.wakeClock -= dt;
+  if (lv.wakeClock <= 0) {
+    lv.wakeClock = 0.075;
+    const tailX = lv.x - lv.dirX * 7;
+    const tailZ = lv.z - lv.dirZ * 7;
+    for (let i = 0; i < 3; i += 1) {
+      renderer.addBubble(
+        tailX + (Math.random() - 0.5) * 3.2,
+        lv.y + (Math.random() - 0.5) * 2.6,
+        tailZ + (Math.random() - 0.5) * 3.2,
+        3 + Math.random() * 5,
+        [0.62, 0.95, 0.9],
+        0.5,
+      );
+    }
+  }
+  if (!lv.passedToast) {
+    lv.passedToast = true;
+    sound.leviathanPass();
+    hud.toast('It passes &mdash; the water shakes and pearls fall in its wake', 'bad', 3200);
+  }
+
+  // Contact: a hard shove, a lungful lost, three seconds of immunity. Never a death.
+  if (run.leviathanImmune <= 0) {
+    const bx = player.body.x;
+    const by = player.body.y + player.body.height * 0.5;
+    const bz = player.body.z;
+    if (leviathanDistance(lv, bx, by, bz) < LEVIATHAN.hitRadius) {
+      let ax = bx - lv.x;
+      let az = bz - lv.z;
+      const len = Math.hypot(ax, az) || 1;
+      ax /= len;
+      az /= len;
+      player.body.vx = ax * LEVIATHAN.knockback;
+      player.body.vz = az * LEVIATHAN.knockback;
+      player.body.vy = LEVIATHAN.knockUp;
+      run.oxygen = Math.max(1, run.oxygen - LEVIATHAN.hitOxygen);
+      run.leviathanImmune = LEVIATHAN.immunity;
+      sound.leviathanHit();
+      hud.toast(`The leviathan strikes &mdash; &minus;${LEVIATHAN.hitOxygen} oxygen, thrown clear`, 'bad', 3000);
+      hud.banner('THE LEVIATHAN STRIKES', 'hit', 1500);
+      popText(`&minus;${LEVIATHAN.hitOxygen} OXYGEN`, bx, by + 1.1, bz, 'warn');
+    }
+  }
+
+  if (t >= 1) {
+    lv.state = 'gone';
+    lv.stateAt = run.time;
+    lv.nextAt = run.time + LEVIATHAN.interval;
+    lv.passes += 1;
+    hud.banner('THE WATER STILLS', 'calm', 1500);
+  }
+}
+
+/** A x5 chain opens FRENZY; the chain keeps it topped up, and it fades when the chain dies. */
+function updateFrenzy(dt) {
+  if (!run.frenzyActive && run.combo >= FRENZY.triggerCombo) {
+    run.frenzyActive = true;
+    run.frenzy = FRENZY.duration;
+    run.frenzyClock = FRENZY.heartbeat;
+    sound.frenzy();
+    hud.banner('FRENZY!', 'frenzy', 2200);
+    hud.toast('FRENZY &mdash; x2 pearl score and a faster swim', 'good', 2800);
+  }
+  if (!run.frenzyActive) return;
+  if (run.comboClock > 0) run.frenzy = Math.max(run.frenzy, FRENZY.duration);
+  else run.frenzy = Math.max(0, run.frenzy - dt);
+  if (run.frenzy <= 0) {
+    run.frenzyActive = false;
+    return;
+  }
+  run.frenzyClock = Math.max(0, run.frenzyClock - dt);
+  if (run.frenzyClock <= 0) {
+    run.frenzyClock = FRENZY.heartbeat;
+    sound.heartbeat();
+  }
+}
+
+/** Every TIDE.interval seconds, every buoyant block in the atoll rises one cell at once. */
+function updateTide(dt) {
+  run.tideClock -= dt;
+  if (run.tideClock > 0) return;
+  run.tideClock += TIDE.interval;
+  run.tideRushes += 1;
+  const risen = world.tideRush();
+  sound.tide();
+  hud.toast('TIDE RUSH &mdash; the whole reef rises as one', 'good', 3400);
+  for (const rise of risen) {
+    renderer.burst(rise.x + 0.5, rise.y + 0.4, rise.z + 0.5, [0.62, 0.98, 0.9], 6, 1.8);
+  }
+  // A wave of bubbles rolls outward across the reef at the same moment.
+  for (let i = 0; i < 46; i += 1) {
+    const a = (i / 46) * Math.PI * 2;
+    const r = 6 + Math.random() * 18;
+    renderer.addBubble(
+      cam.x + Math.cos(a) * r,
+      Math.max(4, Math.min(WORLD.water - 2, cam.y + (Math.random() - 0.5) * 14)),
+      cam.z + Math.sin(a) * r,
+      2.5 + Math.random() * 4,
+      [0.6, 1, 0.92],
+      0.45,
+    );
+  }
+}
+
+/** The trench's three mega pearls: the richest find in the atoll, flat and unmultiplied. */
+function collectMegas() {
+  const body = player.body;
+  for (const pearl of world.megaPearls) {
+    if (pearl.taken) continue;
+    const dx = pearl.x - body.x;
+    const dy = pearl.y - (body.y + body.height * 0.5);
+    const dz = pearl.z - body.z;
+    if (dx * dx + dy * dy + dz * dz > 1.8 * 1.8) continue;
+    pearl.taken = true;
+    run.megas += 1;
+    run.score += TRENCH.megaScore;
+    run.oxygen = Math.min(RUN.oxygenMax, run.oxygen + TRENCH.megaOxygen);
+    run.glow = Math.min(RUN.glowMax, run.glow + TRENCH.megaGlow);
+    sound.mega();
+    renderer.burst(pearl.x, pearl.y, pearl.z, [1, 0.78, 0.28], 44, 3.6);
+    renderer.burst(pearl.x, pearl.y + 0.4, pearl.z, [1, 0.96, 0.78], 16, 2.0);
+    popText(`MEGA PEARL +${TRENCH.megaScore}`, pearl.x, pearl.y + 0.8, pearl.z, 'mega');
+    hud.toast(`Mega pearl &middot; +${TRENCH.megaScore} score, +${TRENCH.megaOxygen} air, +${TRENCH.megaGlow} glow`, 'good', 3400);
+  }
 }
 
 /** The nearest beacon still dark, or null when the atoll is lit. */
@@ -188,6 +448,31 @@ function updateGuide() {
     };
     run.objective = 'Ride the updraft &mdash; grab the golden pearl!';
     return;
+  }
+  // v4: once four beacons burn, the compass turns to the trench and the nearest untaken mega pearl.
+  if (run.lit >= TRENCH.minBeacons) {
+    let mega = null;
+    let megaDist = Infinity;
+    for (const pearl of world.megaPearls) {
+      if (pearl.taken) continue;
+      const d = Math.hypot(pearl.x - player.body.x, pearl.z - player.body.z);
+      if (d < megaDist) {
+        megaDist = d;
+        mega = pearl;
+      }
+    }
+    if (mega) {
+      const mx = mega.x - player.body.x;
+      const mz = mega.z - player.body.z;
+      run.guide = {
+        mega,
+        dist: megaDist,
+        angle: wrapAngle(Math.atan2(-mx, -mz) - cam.yaw),
+        name: 'MEGA PEARL',
+      };
+      run.objective = 'Dive the trench &mdash; a mega pearl waits, and the air runs fast';
+      return;
+    }
   }
   const dx = beacon.x - player.body.x;
   const dz = beacon.z - player.body.z;
@@ -387,6 +672,15 @@ function tryBeacon() {
     ? 'All six beacons burn'
     : `${run.lit} of ${RUN.beaconsToWin} burning &middot; +${RUN.beaconRewardGlow} glow`;
   hud.toast(reward, 'good', 2400);
+  // v4 finale: the sixth light struck while the leviathan is near wakes the whole reef.
+  if (run.lit >= RUN.beaconsToWin && !run.tidecaller && leviathanNear()) {
+    run.tidecaller = true;
+    run.score += RUN.tidecallerBonus;
+    sound.tidecaller();
+    popText(`TIDECALLER +${RUN.tidecallerBonus}`, beacon.x, beacon.y + 3.1, beacon.z, 'mega');
+    hud.toast(`TIDECALLER &middot; +${RUN.tidecallerBonus} &mdash; the reef answers the leviathan`, 'good', 4600);
+    hud.banner('TIDECALLER', 'frenzy', 2600);
+  }
   updateGuide();
   if (run.lit >= RUN.beaconsToWin) {
     endRun('win', 'beacons');
@@ -450,7 +744,7 @@ function collectPearls() {
     run.comboBest = Math.max(run.comboBest, run.combo);
     const oxygen = pearl.gold ? RUN.goldOxygen : RUN.pearlOxygen;
     const glow = pearl.gold ? RUN.goldGlow : RUN.pearlGlow;
-    const score = pearl.gold ? RUN.goldScore : RUN.scorePearl * run.combo;
+    const score = pearl.gold ? RUN.goldScore : RUN.scorePearl * run.combo * (run.frenzyActive ? FRENZY.scoreMult : 1);
     run.score += score;
     run.oxygen = Math.min(RUN.oxygenMax, run.oxygen + oxygen);
     run.glow = Math.min(RUN.glowMax, run.glow + glow);
@@ -464,6 +758,7 @@ function collectPearls() {
       sound.pearl();
       renderer.burst(pearl.x, pearl.y, pearl.z, [1, 0.94, 0.78], 16, 2.2);
       popText(`PEARL +${score}${run.combo > 1 ? ` x${run.combo}` : ''}`, pearl.x, pearl.y + 0.5, pearl.z, run.combo > 2 ? 'gold' : 'big');
+      if (run.frenzyActive) popText(`x${FRENZY.scoreMult} FRENZY`, pearl.x, pearl.y + 1.1, pearl.z, 'mega');
       if (run.combo === 1 && run.pearls === 1) hud.toast('A pearl &mdash; air, glow and score', 'good', 2400);
       else if (run.pearls === run.pearlTotal) hud.toast('Every pearl in the atoll is yours', 'good', 2600);
     }
@@ -527,10 +822,13 @@ function endRun(kind, reason) {
     run.swift = run.time < RUN.swiftTime;
     if (run.swift) run.score += RUN.swiftBonus;
     const everyPearl = run.pearls >= run.pearlTotal;
-    if (everyPearl && run.swift) rank = 'Abyssal Ace';
+    const everyMega = run.megas >= run.megaTotal;
+    if (everyPearl && everyMega && run.swift) rank = 'Tidecaller';
+    else if (everyPearl && run.swift) rank = 'Abyssal Ace';
     else if (everyPearl) rank = 'Reefkeeper · every pearl';
     else if (run.pearls >= 5) rank = 'Tidewarden';
     else rank = 'Lamplighter';
+    if (run.tidecaller) line += ` Tidecaller: the reef rose with the leviathan, +${RUN.tidecallerBonus}.`;
     if (run.swift) {
       line += ` Swift Tide: +${RUN.swiftBonus} for lighting all six in under ${RUN.swiftTime} seconds.`;
     }
@@ -543,6 +841,9 @@ function endRun(kind, reason) {
     pearlTotal: run.pearlTotal,
     golds: run.golds,
     goldTotal: run.goldTotal,
+    megas: run.megas,
+    megaTotal: run.megaTotal,
+    tidecaller: run.tidecaller,
     combo: run.comboBest,
     swift: run.swift,
     rank,
@@ -599,9 +900,15 @@ function simulate(dt) {
   const share = world.updraftAt(body.x, body.y + body.height * 0.5, body.z);
   run.updraft += (share - run.updraft) * (1 - Math.exp(-RUN.updraftEase * dt));
   player.applyCurrent(dt, run.updraft, RUN.updraftAccel);
-  const probe = player.update(dt, world, input.wish());
+  const probe = player.update(dt, world, input.wish(), run.frenzyActive ? FRENZY.speed : 1);
   run.time += dt;
   run.deepest = Math.max(run.deepest, player.body.depth);
+
+  // v4: the deep zone, the creature, the frenzy and the tide all tick with the run.
+  const trench = world.trench;
+  run.inTrench = Boolean(trench) && Math.hypot(body.x - trench.x, body.z - trench.z) < trench.radius;
+  updateLeviathan(dt);
+  updateTide(dt);
 
   // Buoyancy: every unheld build takes one more step up.
   run.driftClock = Math.max(0, run.driftClock - dt);
@@ -619,6 +926,7 @@ function simulate(dt) {
     run.comboClock = Math.max(0, run.comboClock - dt);
     if (run.comboClock <= 0) run.combo = 0;
   }
+  updateFrenzy(dt);
 
   if (run.updraft > 0.55 && run.updraftClock <= 0) {
     sound.updraft();
@@ -651,6 +959,7 @@ function simulate(dt) {
   }
   player.unstick(world);
   collectPearls();
+  collectMegas();
   collectCrates();
   for (const beacon of world.beacons) {
     if (beacon.state !== 'raised') continue;
@@ -668,7 +977,8 @@ function simulate(dt) {
       run.ventClock = 0.7;
     }
   } else {
-    run.oxygen -= RUN.oxygenDrain * dt;
+    // The trench's darkness costs air: the drain doubles inside the bowl.
+    run.oxygen -= RUN.oxygenDrain * (run.inTrench ? TRENCH.oxygenMult : 1) * dt;
   }
   if (run.oxygen < 26 && run.alertClock <= 0) {
     sound.alert();
@@ -730,6 +1040,17 @@ function updateCamera(dt) {
   cam.z = c.z;
   cam.yaw = c.yaw;
   cam.pitch = c.pitch;
+  // v4 secondary layer: a light screen shake while the leviathan sweeps close. It is a few pixels
+  // of camera travel at most, never enough to disorient the swimmer.
+  const lv = run.leviathan;
+  if (lv && lv.state === 'passing') {
+    const d = leviathanDistance(lv, cam.x, cam.y, cam.z);
+    if (d < 46) {
+      const amp = 0.11 * Math.min(1, Math.max(0, (46 - d) / 30));
+      cam.x += Math.sin(run.time * 27) * amp;
+      cam.y += Math.sin(run.time * 31 + 1.7) * amp * 0.7;
+    }
+  }
 }
 
 function handleActions() {
@@ -771,6 +1092,22 @@ const hudView = () => ({
   comboWindow: RUN.comboWindow,
   golds: run.golds,
   goldTotal: run.goldTotal,
+  megas: run.megas,
+  megaTotal: run.megaTotal,
+  frenzy: run.frenzy,
+  frenzyActive: run.frenzyActive,
+  inTrench: run.inTrench,
+  leviathan: (() => {
+    const lv = run.leviathan;
+    if (lv.state !== 'warning' && lv.state !== 'passing') return { state: lv.state };
+    const dx = lv.x - player.body.x;
+    const dz = lv.z - player.body.z;
+    return {
+      state: lv.state,
+      angle: wrapAngle(Math.atan2(-dx, -dz) - cam.yaw),
+      dist: Math.hypot(dx, dz),
+    };
+  })(),
   prompt: run.prompt,
   promptWarn: run.promptWarn,
   aiming: Boolean(run.target),
@@ -819,6 +1156,12 @@ function frame(now) {
   view.guide = run.mode === 'play' ? run.guide : null;
   view.objective = run.objective;
   view.drift = world.driftBlocks();
+  view.leviathan = run.leviathan;
+  view.inTrench = run.inTrench;
+  view.frenzy = run.frenzy;
+  view.frenzyActive = run.frenzyActive;
+  view.megas = world.megaPearls;
+  view.megaTotal = run.megaTotal;
 
   if (run.mode === 'play' || run.mode === 'paused') hud.update(hudView());
 
@@ -995,9 +1338,70 @@ function stageOpeningView(lifts) {
 function stageFloat() {
   // The real golden opening, advanced five buoyancy steps: the loose tower is mid-cascade, blocks
   // sliding between cells with bubble trails, the golden pearl burning in the updraft column, and
-  // the nearest beacon's beam still behind it.
+  // the nearest beacon's beam still behind it. v4 puts the leviathan mid-sweep in the same frame,
+  // with its bubble wake, because this is the shot that must sell the creature.
   stageOpeningView(5);
   Object.assign(run, { oxygen: 74, glow: 63, murk: 11, time: 6, score: 240, pearls: 0, combo: 0, comboBest: 0, comboClock: 0 });
+
+  const eye = stageCam.eye;
+  const at = stageCam.at;
+  let fx = at.x - eye.x;
+  let fy = at.y - eye.y;
+  let fz = at.z - eye.z;
+  const fl = Math.hypot(fx, fy, fz) || 1;
+  fx /= fl;
+  fy /= fl;
+  fz /= fl;
+  const lv = run.leviathan;
+  lv.state = 'passing';
+  // Place the whole animal in the open water well to the right of the opening tower, so the two
+  // subjects never overlap on screen. 16 forward / 10.5 aside keeps it big enough to read through
+  // the murk while every edge keeps a margin.
+  const rx = -fz;
+  const rz = fx;
+  lv.x = clamp(eye.x + fx * 16 + rx * 10.5, 8, WORLD.w - 8);
+  lv.z = clamp(eye.z + fz * 16 + rz * 10.5, 8, WORLD.d - 8);
+  lv.y = clamp(eye.y + fy * 16 + 6, 27, 37.5);
+  // A three-quarter pose: mostly down the screen-right, turned back toward the lens, so the head,
+  // both eyes and the lure face the camera while the tail and fins still read in profile.
+  const dx = rx * 0.72 - fx * 0.5;
+  const dz = rz * 0.72 - fz * 0.5;
+  const dl = Math.hypot(dx, dz) || 1;
+  lv.dirX = dx / dl;
+  lv.dirZ = dz / dl;
+  // Aim straight at the body, then nudge the aim left and down in the creature's own screen plane:
+  // the animal lands in the upper-right third with margin on every edge, and the climbing tower
+  // stays in the lower-left of the frame.
+  const view = aimAt(eye, { x: lv.x, y: lv.y, z: lv.z });
+  const vcp = Math.cos(view.pitch);
+  const vfx = -Math.sin(view.yaw) * vcp;
+  const vfy = Math.sin(view.pitch);
+  const vfz = -Math.cos(view.yaw) * vcp;
+  const vrx = Math.cos(view.yaw);
+  const vrz = -Math.sin(view.yaw);
+  const vux = -vrz * vfy;
+  const vuy = vrz * vfx - vrx * vfz;
+  const vuz = vrx * vfy;
+  stageCam.at = {
+    x: lv.x - vrx * 3.0 - vux * 1.0,
+    y: lv.y - vuy * 1.0,
+    z: lv.z - vrz * 3.0 - vuz * 1.0,
+  };
+  lv.t = 0.5;
+  lv.passes = 1;
+  lv.pearlsScattered = LEVIATHAN.pearlScatter;
+  // A thin wake trailing well behind the tail, kept clear of the body so the shot reads.
+  for (let i = 0; i < 46; i += 1) {
+    const back = (i / 46) * 16 + 6;
+    renderer.addBubble(
+      lv.x - lv.dirX * back + (Math.random() - 0.5) * 2.0,
+      lv.y + (Math.random() - 0.5) * 2.6 - (i / 46) * 2,
+      lv.z - lv.dirZ * back + (Math.random() - 0.5) * 2.0,
+      2 + Math.random() * 3,
+      [0.72, 1, 0.94],
+      0.34,
+    );
+  }
   hud.toast('Nothing holds the tower &mdash; it climbs block by block', 'bad', 600000);
 }
 
@@ -1043,6 +1447,7 @@ function stageWin() {
     combo: 5,
     comboBest: 5,
     comboClock: 0,
+    megas: run.megaTotal,
     swift: true,
     mode: 'win',
   });
@@ -1058,9 +1463,12 @@ function stageWin() {
     pearlTotal: run.pearlTotal,
     golds: run.golds,
     goldTotal: run.goldTotal,
+    megas: run.megas,
+    megaTotal: run.megaTotal,
+    tidecaller: false,
     combo: run.comboBest,
     swift: true,
-    rank: 'Abyssal Ace',
+    rank: 'Tidecaller',
     score: run.score,
     time: run.time,
     depth: run.deepest,

@@ -4,7 +4,7 @@
 // a face-connected path to something that holds (seabed, reef wall or a keelstone block), and an
 // unheld one rises one block at a time until it floats at the surface.
 import {
-  AIR, BASALT, BLOCKS, CORAL, DARK, GLOW, KELP, LIFE, REEF, RUN, SAND, SHELL, WORLD,
+  AIR, BASALT, BLOCKS, CORAL, DARK, GLOW, KELP, LIFE, REEF, RUN, SAND, SHELL, TRENCH, WORLD,
 } from './config.js';
 import { fbm2 } from './random.js';
 
@@ -23,9 +23,12 @@ export function createWorld(random, seed = 1) {
   const beacons = [];
   const vents = [];
   const pearls = [];
+  const megaPearls = [];
   const updrafts = [];
   const crates = [];
   const listeners = [];
+  /** The deep bowl at the atoll's edge: { x, z, radius }. */
+  let trench = null;
   const state = { floatClock: 0, floating: 0, lifts: 0, rising: 0, dirty: null };
 
   const inside = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < W && y < H && z < D;
@@ -54,11 +57,23 @@ export function createWorld(random, seed = 1) {
   }
 
   function generate() {
+    // v4: the trench sits at the atoll's edge, at a bearing fixed by the seed. Its bowl is carved by
+    // lowering the generated floor before the columns are filled, so it is a real deep zone and not a
+    // painted patch. The circle is nudged inside the world so the whole trench is swimmable.
+    const trenchAngle = 2.15 + (seed % 5) * 0.09;
+    const margin = TRENCH.radius + 2;
+    const clampAxis = (v, max) => Math.max(margin, Math.min(max - margin, v));
+    trench = {
+      x: clampAxis(W / 2 + Math.cos(trenchAngle) * TRENCH.centerRadius, W),
+      z: clampAxis(D / 2 + Math.sin(trenchAngle) * TRENCH.centerRadius, D),
+      radius: TRENCH.radius,
+    };
     cells.fill(AIR);
     placed.clear();
     beacons.length = 0;
     vents.length = 0;
     pearls.length = 0;
+    megaPearls.length = 0;
     updrafts.length = 0;
     crates.length = 0;
     state.floatClock = 0;
@@ -77,6 +92,12 @@ export function createWorld(random, seed = 1) {
         let floor = 6 + broad * 5;
         floor += Math.pow(ring, 1.6) * (12 + fine * 18) * rim;
         if (r > 41) floor = Math.max(3, floor - (r - 41) * 1.3);
+        // The trench: a smooth bowl, deepest at its centre.
+        const td = Math.hypot(x - trench.x, z - trench.z);
+        if (td < trench.radius) {
+          const k = 1 - td / trench.radius;
+          floor -= TRENCH.depth * k * k * (0.72 + 0.28 * k);
+        }
         floor = Math.round(Math.max(3, Math.min(33, floor)));
         heights[z * W + x] = floor;
 
@@ -258,6 +279,27 @@ export function createWorld(random, seed = 1) {
       if (!clear) continue;
       pearls.push({ x: px + 0.5, y: py + 0.5, z: pz + 0.5, taken: false, phase: random() * 6.28, gold: true });
       golden += 1;
+    }
+
+    // v4 MEGA pearls: three fat, amber treasures hidden on the trench floor. Bigger and richer than
+    // anything else in the atoll, and the trench's doubled oxygen drain is the price of the dive.
+    for (let m = 0; m < LIFE.megaPearls; m += 1) {
+      const angle = -0.5 + (m / LIFE.megaPearls) * Math.PI * 2 + (seed % 7) * 0.04;
+      const rr = trench.radius * (0.2 + 0.2 * m);
+      const px = Math.round(trench.x + Math.cos(angle) * rr);
+      const pz = Math.round(trench.z + Math.sin(angle) * rr);
+      if (!inside(px, 2, pz)) continue;
+      let floor = topAt(px, pz);
+      const py = Math.min(SEA - 10, Math.max(5, floor + 3 + (m % 2)));
+      // Carve a small clear pocket so the pearl hangs free of the trench wall.
+      for (let dy = -TRENCH.clear; dy <= TRENCH.clear; dy += 1) {
+        for (let dz = -TRENCH.clear; dz <= TRENCH.clear; dz += 1) {
+          for (let dx = -TRENCH.clear; dx <= TRENCH.clear; dx += 1) {
+            if (inside(px + dx, py + dy, pz + dz)) set(px + dx, py + dy, pz + dz, AIR);
+          }
+        }
+      }
+      megaPearls.push({ x: px + 0.5, y: py + 0.5, z: pz + 0.5, taken: false, phase: 1.1 + m * 2.1, mega: true });
     }
 
     // Updraft currents: three open columns that carry the swimmer toward the surface. Buoyancy as
@@ -504,6 +546,79 @@ export function createWorld(random, seed = 1) {
   }
 
   /**
+   * v4: shove every loose (unanchored, not yet floating) placed block within `radius` of a point up
+   * one cell. The leviathan's body does this as it sweeps past a build. Returns the blocks that rose.
+   */
+  function shoveNear(cx, cy, cz, radius) {
+    const r2 = radius * radius;
+    const risen = [];
+    for (const i of [...placed.keys()]) {
+      const p = placed.get(i);
+      if (p === undefined || p.anchored || p.floating) continue;
+      const x = xOf(i);
+      const y = yOf(i);
+      const z = zOf(i);
+      const dx = x + 0.5 - cx;
+      const dy = y + 0.5 - cy;
+      const dz = z + 0.5 - cz;
+      if (dx * dx + dy * dy + dz * dz > r2) continue;
+      if (y + 1 >= SEA || solid(x, y + 1, z)) continue;
+      set(x, y, z, AIR);
+      set(x, y + 1, z, p.id);
+      placed.delete(i);
+      placed.set(indexOf(x, y + 1, z), p);
+      p.lift = 0.0001;
+      risen.push({ x, y: y + 1, z, id: p.id });
+      changed(x, y, z);
+      changed(x, y + 1, z);
+    }
+    if (risen.length > 0) {
+      state.lastRise = risen;
+      state.lifts = risen.length;
+    }
+    return risen;
+  }
+
+  /**
+   * v4 TIDE RUSH: one surge lifts every buoyant (unanchored, not yet floating) placed block exactly
+   * one cell at the same moment, respecting the cell above and the surface. Returns the blocks that
+   * rose, so the run can seed bubbles along the wave.
+   */
+  function tideRush() {
+    const risen = [];
+    let rafted = 0;
+    for (const i of [...placed.keys()]) {
+      const p = placed.get(i);
+      if (p === undefined || p.anchored || p.floating) continue;
+      const x = xOf(i);
+      const y = yOf(i);
+      const z = zOf(i);
+      if (y + 1 >= SEA) {
+        p.floating = true;
+        state.floating += 1;
+        continue;
+      }
+      if (solid(x, y + 1, z)) continue;
+      set(x, y, z, AIR);
+      set(x, y + 1, z, p.id);
+      placed.delete(i);
+      placed.set(indexOf(x, y + 1, z), p);
+      p.lift = 0.0001;
+      risen.push({ x, y: y + 1, z, id: p.id });
+      changed(x, y, z);
+      changed(x, y + 1, z);
+      if (y + 1 >= SEA - 1) {
+        p.floating = true;
+        rafted += 1;
+      }
+    }
+    state.lastRise = risen;
+    state.lifts = risen.length;
+    state.floating += rafted;
+    return risen;
+  }
+
+  /**
    * Advance the visual rise of every block lifted by settle(). `lift` runs 0 -> 1; the renderer draws
    * the block between its old and new cell while lift > 0 and the static mesh skips that cell, so the
    * drift is a real sliding cube rather than a one-cell pop.
@@ -629,6 +744,7 @@ export function createWorld(random, seed = 1) {
     beacons,
     vents,
     pearls,
+    megaPearls,
     updrafts,
     generate,
     onChange,
@@ -647,6 +763,8 @@ export function createWorld(random, seed = 1) {
     dig,
     place,
     settle,
+    tideRush,
+    shoveNear,
     advanceDrift,
     driftOffsetAt,
     driftBlocks,
@@ -657,6 +775,9 @@ export function createWorld(random, seed = 1) {
     placedAt,
     held,
     spawnPoint,
+    get trench() {
+      return trench;
+    },
     dims: WORLD,
   };
 }

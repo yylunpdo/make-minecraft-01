@@ -122,6 +122,7 @@ uniform float uLamp;
 uniform float uMurk;
 uniform float uSea;
 uniform float uMurkColor;
+uniform float uTrench;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec3 vColor;
@@ -165,8 +166,9 @@ void main() {
   vec3 fogDeep = vec3(0.012, 0.075, 0.094);
   vec3 fogHigh = vec3(0.05, 0.30, 0.32);
   vec3 fogCol = mix(fogDeep, fogHigh, smoothstep(0.0, uSea, vWorld.y));
-  fogCol *= 1.0 - 0.62 * uMurkColor;
-  float fog = 1.0 - exp(-dist * (0.030 + 0.105 * uMurk));
+  fogCol *= 1.0 - 0.62 * uMurkColor - 0.45 * uTrench;
+  // v4: the trench thickens the fog and darkens its colour, so the bowl reads as a different place.
+  float fog = 1.0 - exp(-dist * (0.030 + 0.105 * uMurk + 0.17 * uTrench));
   col = mix(col, fogCol, clamp(fog, 0.0, 0.97));
 
   gl_FragColor = vec4(col, 1.0);
@@ -195,6 +197,7 @@ precision highp float;
 uniform float uTime;
 uniform vec3 uCam;
 uniform float uMurk;
+uniform float uTrench;
 varying vec3 vWorld;
 void main() {
   float w1 = sin(vWorld.x * 0.65 + uTime * 0.9) * sin(vWorld.z * 0.55 - uTime * 0.75);
@@ -207,8 +210,8 @@ void main() {
   vec3 col = mix(deep, shallow, fres * 0.9 + 0.12) * (1.0 - 0.55 * uMurk);
   col += vec3(0.5, 1.0, 0.9) * w1 * 0.05;
   float dist = length(uCam - vWorld);
-  float fog = 1.0 - exp(-dist * (0.028 + 0.09 * uMurk));
-  col = mix(col, vec3(0.03, 0.20, 0.22) * (1.0 - 0.6 * uMurk), fog);
+  float fog = 1.0 - exp(-dist * (0.028 + 0.09 * uMurk + 0.14 * uTrench));
+  col = mix(col, vec3(0.03, 0.20, 0.22) * (1.0 - 0.6 * uMurk - 0.35 * uTrench), fog);
   float alpha = 0.55 + fres * 0.30;
   gl_FragColor = vec4(col, alpha);
 }`;
@@ -383,6 +386,9 @@ export function createRenderer(canvas) {
   let snowBuffer = gl.createBuffer();
   const driftBuffer = gl.createBuffer();
   const driftData = [];
+  // v4: the leviathan is one dynamic cube pass of its own, in the drifting-cube style.
+  const leviathanBuffer = gl.createBuffer();
+  const leviathanData = [];
 
   // Shafts of light, in camera-relative offsets, softened by depth and murk.
   const RAYS = [
@@ -635,7 +641,9 @@ export function createRenderer(canvas) {
     perspective(proj, (72 * Math.PI) / 180, aspect, 0.06, 170);
     lookAt(view, cameraEye, [cam.x + forward[0], cam.y + forward[1], cam.z + forward[2]], [0, 1, 0]);
 
-    gl.clearColor(0.012, 0.075, 0.09, 1);
+    // v4: inside the trench the water itself is darker, clear colour included.
+    const trench = game.inTrench ? 1 : 0;
+    gl.clearColor(0.012 * (1 - 0.6 * trench), 0.075 * (1 - 0.68 * trench), 0.09 * (1 - 0.62 * trench), 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
@@ -651,6 +659,7 @@ export function createRenderer(canvas) {
     gl.uniform1f(blockProg.uniform.uSea, SEA);
     gl.uniform1f(blockProg.uniform.uMurk, game.murk / 100);
     gl.uniform1f(blockProg.uniform.uMurkColor, game.murk / 100);
+    gl.uniform1f(blockProg.uniform.uTrench, trench);
     gl.uniform1f(blockProg.uniform.uLamp, 0.10 + 0.90 * Math.max(0, Math.min(1, game.glow / 100)));
 
     for (const chunk of chunks.values()) {
@@ -678,6 +687,8 @@ export function createRenderer(canvas) {
       gl.vertexAttribPointer(blockProg.attrib.aGlow, 1, gl.FLOAT, false, stride, 48);
       gl.drawArrays(gl.TRIANGLES, 0, chunk.count);
     }
+    // v4: the leviathan, mid-sweep, as its own dark cube pass with a pale belly.
+    drawLeviathan(game);
     // Blocks sliding up through their buoyancy step: one eased cube each, with a wobble.
     drawDrifting(game.drift);
     gl.disableVertexAttribArray(blockProg.attrib.aNormal);
@@ -697,6 +708,7 @@ export function createRenderer(canvas) {
     gl.uniform1f(waterProg.uniform.uTime, clock);
     gl.uniform3fv(waterProg.uniform.uCam, cameraEye);
     gl.uniform1f(waterProg.uniform.uMurk, game.murk / 100);
+    gl.uniform1f(waterProg.uniform.uTrench, trench);
     gl.bindBuffer(gl.ARRAY_BUFFER, waterBuffer);
     gl.enableVertexAttribArray(waterProg.attrib.aPos);
     gl.vertexAttribPointer(waterProg.attrib.aPos, 3, gl.FLOAT, false, 0, 0);
@@ -750,6 +762,28 @@ export function createRenderer(canvas) {
       }
     }
 
+    // v4 MEGA pearls: the richest light in the game — an amber core inside two slow halos.
+    if (game.megas) {
+      for (const p of game.megas) {
+        if (p.taken) continue;
+        const bob = Math.sin(clock * 1.1 + p.phase) * 0.18;
+        gl.uniform3f(glowProg.uniform.uCenter, p.x, p.y + bob, p.z);
+        gl.uniform3f(glowProg.uniform.uColor, 1.0, 0.70, 0.20);
+        gl.uniform1f(glowProg.uniform.uSize, 2.9 + 0.35 * Math.sin(clock * 1.2 + p.phase));
+        gl.uniform1f(glowProg.uniform.uAlpha, 0.30);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.uniform1f(glowProg.uniform.uSize, 1.6 + 0.2 * Math.sin(clock * 1.7 + p.phase));
+        gl.uniform1f(glowProg.uniform.uAlpha, 0.22);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.uniform1f(glowProg.uniform.uSize, 1.0);
+        gl.uniform1f(glowProg.uniform.uAlpha, 1.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.uniform1f(glowProg.uniform.uSize, 1.9 + 0.3 * Math.sin(clock * 0.9 + p.phase));
+        gl.uniform1f(glowProg.uniform.uAlpha, 0.12);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+    }
+
     // Unlooted crates glint amber: a quiet invitation to bump into one while it drifts.
     if (game.crates) {
       for (const c of game.crates) {
@@ -759,6 +793,63 @@ export function createRenderer(canvas) {
         gl.uniform1f(glowProg.uniform.uSize, 1.25 + 0.18 * Math.sin(clock * 2.6 + c.x + c.z));
         gl.uniform1f(glowProg.uniform.uAlpha, 0.22);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+    }
+    // v4: the anglerfish's lure and eyes are the only bright things on the sweep.
+    if (game.leviathan && game.leviathan.state === 'passing') {
+      const lv = game.leviathan;
+      const fl = Math.hypot(lv.dirX, lv.dirZ) || 1;
+      const fx = lv.dirX / fl;
+      const fz = lv.dirZ / fl;
+      const rx = fz;
+      const rz = -fx;
+      const pulse = 0.86 + 0.14 * Math.sin(clock * 4.2);
+      // The lure: a wide halo, a bright globe and a hot core, hung at the tip of the (now thicker)
+      // stalk. Big enough to read as the creature's lamp at twenty blocks, not a distant speck.
+      gl.uniform3f(glowProg.uniform.uCenter, lv.x + fx * 5.6, lv.y + 2.6, lv.z + fz * 5.6);
+      gl.uniform3f(glowProg.uniform.uColor, 0.80, 1.0, 0.76);
+      gl.uniform1f(glowProg.uniform.uSize, 4.6 * pulse);
+      gl.uniform1f(glowProg.uniform.uAlpha, 0.30);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.uniform1f(glowProg.uniform.uSize, 2.0 * pulse);
+      gl.uniform1f(glowProg.uniform.uAlpha, 0.95);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.uniform1f(glowProg.uniform.uSize, 0.85);
+      gl.uniform1f(glowProg.uniform.uAlpha, 1.0);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      // A pair of amber eyes on the front of the head, just proud of its surface so the head cube
+      // cannot occlude them. Both stay on the face in the shot's three-quarter pose.
+      for (const side of [-1, 1]) {
+        gl.uniform3f(
+          glowProg.uniform.uCenter,
+          lv.x + fx * 4.0 + rx * 1.35 * side,
+          lv.y + 0.7,
+          lv.z + fz * 4.0 + rz * 1.35 * side,
+        );
+        gl.uniform3f(glowProg.uniform.uColor, 1.0, 0.62, 0.18);
+        gl.uniform1f(glowProg.uniform.uSize, 1.6);
+        gl.uniform1f(glowProg.uniform.uAlpha, 0.35);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.uniform1f(glowProg.uniform.uSize, 0.78);
+        gl.uniform1f(glowProg.uniform.uAlpha, 1.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+      // Bioluminescent spots trace both flanks, just outside the body surface, so the whole
+      // silhouette reads even against the dark reef wall.
+      for (let i = 0; i < 7; i += 1) {
+        const along = -5.6 + i * 1.4;
+        for (const side of [-1, 1]) {
+          gl.uniform3f(
+            glowProg.uniform.uCenter,
+            lv.x + fx * along + rx * 2.5 * side,
+            lv.y + 1.55,
+            lv.z + fz * along + rz * 2.5 * side,
+          );
+          gl.uniform3f(glowProg.uniform.uColor, 0.42, 1.0, 0.84);
+          gl.uniform1f(glowProg.uniform.uSize, 0.5 + 0.1 * Math.sin(clock * 2 + i));
+          gl.uniform1f(glowProg.uniform.uAlpha, 0.9);
+          gl.drawArrays(gl.TRIANGLES, 0, 6);
+        }
       }
     }
     gl.disableVertexAttribArray(glowProg.attrib.aCorner);
@@ -808,6 +899,10 @@ export function createRenderer(canvas) {
       gl.enableVertexAttribArray(rayProg.attrib.aCorner);
       gl.vertexAttribPointer(rayProg.attrib.aCorner, 2, gl.FLOAT, false, 0, 0);
       const depthFade = Math.max(0.25, Math.min(1, (SEA - cam.y) / 14));
+      // Ambient layer of the leviathan pass: the god rays dim while it crosses the reef.
+      const rayDim = game.leviathan && (game.leviathan.state === 'passing' || game.leviathan.state === 'warning')
+        ? (game.leviathan.state === 'passing' ? 0.55 : 0.8)
+        : 1;
       for (let i = 0; i < RAYS.length; i += 1) {
         const ray = RAYS[i];
         const sway = Math.sin(clock * 0.11 + i * 1.7) * 2.4;
@@ -816,7 +911,7 @@ export function createRenderer(canvas) {
         gl.uniform3f(rayProg.uniform.uBase, bx, 0, bz);
         gl.uniform1f(rayProg.uniform.uHeight, SEA + 1);
         gl.uniform1f(rayProg.uniform.uWidth, ray.w);
-        gl.uniform1f(rayProg.uniform.uAlpha, ray.a * depthFade * (1 - 0.55 * Math.min(1, game.murk / 100)));
+        gl.uniform1f(rayProg.uniform.uAlpha, ray.a * depthFade * rayDim * (1 - 0.55 * Math.min(1, game.murk / 100)));
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
       gl.disableVertexAttribArray(rayProg.attrib.aCorner);
@@ -840,6 +935,90 @@ export function createRenderer(canvas) {
 
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+  }
+
+  /**
+   * One leopard-sized cube in the creature's frame: +z along its heading, +x to its right, +y up.
+   * Faces and normals are rotated into that frame so the cubes read as one body, not a pile.
+   */
+  function emitLevCube(data, cx, cy, cz, hx, hy, hz, fx, fz, rx, rz, color, emissive) {
+    for (const face of FACES) {
+      const [ca, cb, cc] = face.corners;
+      const corners = [ca, cb, cc, [ca[0] + cc[0] - cb[0], ca[1] + cc[1] - cb[1], ca[2] + cc[2] - cb[2]]];
+      const n = face.n;
+      const nx = rx * n[0] + fx * n[2];
+      const ny = n[1];
+      const nz = rz * n[0] + fz * n[2];
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        const c = corners[k];
+        const lx = (c[0] - 0.5) * 2 * hx;
+        const ly = (c[1] - 0.5) * 2 * hy;
+        const lz = (c[2] - 0.5) * 2 * hz;
+        const uv = FACE_UV[k];
+        data.push(
+          cx + rx * lx + fx * lz, cy + ly, cz + rz * lx + fz * lz,
+          nx, ny, nz,
+          color[0] * face.tint, color[1] * face.tint, color[2] * face.tint,
+          1.0,
+          uv[0], uv[1],
+          emissive,
+        );
+      }
+    }
+  }
+
+  /** The leviathan: a giant anglerfish built from ~10 large dark cubes, a pale belly and a lure. */
+  function drawLeviathan(game) {
+    const lv = game.leviathan;
+    if (!lv || lv.state !== 'passing') return;
+    const fl = Math.hypot(lv.dirX, lv.dirZ) || 1;
+    const fx = lv.dirX / fl;
+    const fz = lv.dirZ / fl;
+    const rx = fz;
+    const rz = -fx;
+    const dark = [0.31, 0.41, 0.43];
+    const dark2 = [0.37, 0.48, 0.50];
+    const belly = [0.88, 0.97, 0.90];
+    const fin = [0.24, 0.34, 0.36];
+    leviathanData.length = 0;
+    const part = (fwd, up, side, hx, hy, hz, color, glow = 0) => {
+      emitLevCube(
+        leviathanData,
+        lv.x + fx * fwd + rx * side,
+        lv.y + up,
+        lv.z + fz * fwd + rz * side,
+        hx, hy, hz, fx, fz, rx, rz, color, glow,
+      );
+    };
+    part(-1.4, 0, 0, 2.15, 1.75, 3.2, dark, 0.05); // body
+    part(-4.6, 0, 0, 1.25, 1.05, 1.5, fin, 0.03); // rear taper toward the tail
+    part(1.9, 0.15, 0, 2.1, 1.6, 2.0, dark2, 0.07); // head
+    part(2.5, -1.55, 0, 1.75, 0.5, 1.75, dark, 0.03); // lower jaw, proud of the head
+    part(0.2, -1.5, 0, 1.5, 0.6, 2.8, belly, 0.18); // pale belly
+    part(-5.9, 0.1, 0, 0.18, 2.5, 1.3, fin); // tail fin
+    part(-1.4, 2.05, 0, 0.18, 0.95, 1.5, fin); // dorsal fin
+    part(3.4, 2.1, 0, 0.18, 0.38, 2.2, fin); // lure stalk arcing over the jaw
+    part(-1.8, -1.6, 1.95, 0.15, 0.8, 1.3, fin); // pectoral fins
+    part(-1.8, -1.6, -1.95, 0.15, 0.8, 1.3, fin);
+    // A row of pale teeth standing proud of the jaw, so the mouth reads even in the murk.
+    for (let i = 0; i < 6; i += 1) part(4.15, -1.0, -1.5 + i * 0.6, 0.11, 0.26, 0.12, belly, 0.6);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, leviathanBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(leviathanData), gl.DYNAMIC_DRAW);
+    const stride = 13 * 4;
+    gl.enableVertexAttribArray(blockProg.attrib.aPos);
+    gl.vertexAttribPointer(blockProg.attrib.aPos, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(blockProg.attrib.aNormal);
+    gl.vertexAttribPointer(blockProg.attrib.aNormal, 3, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(blockProg.attrib.aColor);
+    gl.vertexAttribPointer(blockProg.attrib.aColor, 3, gl.FLOAT, false, stride, 24);
+    gl.enableVertexAttribArray(blockProg.attrib.aAO);
+    gl.vertexAttribPointer(blockProg.attrib.aAO, 1, gl.FLOAT, false, stride, 36);
+    gl.enableVertexAttribArray(blockProg.attrib.aUV);
+    gl.vertexAttribPointer(blockProg.attrib.aUV, 2, gl.FLOAT, false, stride, 40);
+    gl.enableVertexAttribArray(blockProg.attrib.aGlow);
+    gl.vertexAttribPointer(blockProg.attrib.aGlow, 1, gl.FLOAT, false, stride, 48);
+    gl.drawArrays(gl.TRIANGLES, 0, leviathanData.length / 13);
   }
 
   /** One eased cube per drifting block, using the same shader and vertex layout as the chunks. */

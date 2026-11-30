@@ -207,6 +207,52 @@ export function createSound() {
     denied() {
       tone(150, 0.14, { type: 'square', gain: 0.05 });
     },
+    /** v4: the leviathan warning — a low, queasy rumble that arrives before the body does. */
+    leviathanWarn() {
+      tone(41, 2.4, { type: 'sine', gain: 0.12, attack: 0.12 });
+      tone(61.5, 2.0, { type: 'sine', gain: 0.05, attack: 0.2 });
+      hiss(1.8, { gain: 0.08, freq: 220, glide: 90, q: 0.6, type: 'lowpass' });
+    },
+    /** The sweep itself: a long press of water moving past. */
+    leviathanPass() {
+      hiss(2.4, { gain: 0.10, freq: 180, glide: 60, q: 0.5, type: 'lowpass' });
+      tone(55, 2.2, { type: 'triangle', gain: 0.06, to: 38, attack: 0.15 });
+    },
+    /** Contact: a body-check, not a death. */
+    leviathanHit() {
+      hiss(0.5, { gain: 0.2, freq: 340, glide: 80, q: 0.6, type: 'lowpass' });
+      tone(72, 0.6, { type: 'square', gain: 0.1, to: 38 });
+      tone(120, 0.3, { type: 'triangle', gain: 0.08, to: 54 });
+    },
+    /** FRENZY: a bright, upward flare over the heartbeat. */
+    frenzy() {
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(f, 0.35, { type: 'triangle', gain: 0.08, delay: i * 0.05 }));
+      hiss(0.5, { gain: 0.05, freq: 1800, glide: 4200, q: 0.8 });
+    },
+    /** The frenzy's heartbeat, one soft double thump. */
+    heartbeat() {
+      tone(58, 0.14, { type: 'sine', gain: 0.09 });
+      tone(52, 0.12, { type: 'sine', gain: 0.07, delay: 0.18 });
+    },
+    /** TIDE RUSH: the whole reef rising at once. */
+    tide() {
+      hiss(1.6, { gain: 0.12, freq: 240, glide: 1100, q: 0.5, type: 'lowpass' });
+      tone(98, 1.2, { type: 'sine', gain: 0.07, to: 196, attack: 0.1 });
+    },
+    /** A mega pearl: the richest arpeggio in the atoll. */
+    mega() {
+      [261.63, 392, 523.25, 783.99, 1046.5].forEach((f, i) => {
+        tone(f, 0.7, { type: 'triangle', gain: 0.1, delay: i * 0.07 });
+        tone(f * 2, 0.4, { type: 'sine', gain: 0.03, delay: i * 0.07 + 0.02 });
+      });
+      tone(130.81, 1.4, { type: 'sine', gain: 0.09, attack: 0.1 });
+    },
+    /** The Tidecaller finale: a fanfare for the reef answering back. */
+    tidecaller() {
+      [392, 523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => tone(f, 1.0, { type: 'triangle', gain: 0.1, delay: i * 0.1 }));
+      tone(65.41, 2.4, { type: 'sine', gain: 0.11, attack: 0.2 });
+      hiss(1.3, { gain: 0.05, freq: 900, glide: 3600, q: 0.5 });
+    },
     splash() {
       hiss(0.35, { gain: 0.11, freq: 1600, glide: 500, q: 0.7 });
     },

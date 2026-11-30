@@ -123,6 +123,8 @@ export const RUN = {
   // v3: beating the atoll under this many seconds pays the Swift Tide bonus.
   swiftTime: 360,
   swiftBonus: 300,
+  // v4 finale: light the sixth beacon while the leviathan is near and the reef answers back.
+  tidecallerBonus: 500,
   // v3 "golden opening": a six-block loose tower climbs into view in the first five seconds, and
   // a golden pearl sits in an updraft column on the line to the first beacon.
   openingCascadeBlocks: 6,
@@ -131,7 +133,63 @@ export const RUN = {
   openingPitch: -0.38, // the dive starts looking down into the opening, not at the horizon
 };
 
+/**
+ * v4 LEVIATHAN: a giant anglerfish sweeps the lagoon. Idle until firstPass, warning for warn seconds,
+ * then one straight pass across the atoll every interval seconds. It scatters pearls in its wake and
+ * shoves loose blocks up; touching it costs oxygen and throws the swimmer clear, never kills.
+ */
+export const LEVIATHAN = {
+  firstPass: 15, // run.time of the first warning
+  interval: 90, // between the end of one pass and the next warning
+  warn: 3, // seconds of warning before the pass begins
+  passTime: 7, // seconds to cross the atoll
+  y: 30, // mid-water height of the sweep
+  yWobble: 2.5, // the sweep rises and falls a little along its line
+  offset: 15, // how far off the atoll's centre the line passes (spawn is at the centre)
+  startPad: 14, // blocks outside the reef where the sweep begins and ends
+  hitRadius: 5.2, // the body is huge: this is the contact radius
+  hitOxygen: 15, // oxygen lost on contact
+  immunity: 3, // seconds of immunity after a hit, so it cannot chain-hit
+  knockback: 15, // horizontal shove away from the creature
+  knockUp: 6, // a little lift with the shove
+  pearlScatter: 6, // normal pearls dropped along the wake
+  scatterStart: 0.18, // share of the pass before the first pearl appears
+  scatterStep: 0.13, // share of the pass between pearls
+  shoveRadius: 2.5, // loose blocks this near the body are shoved up one cell
+  wakeRadius: 1.1, // wake bubbles around the tail
+};
+
+/** v4 FRENZY: a x5 pearl chain opens a short speed-and-score surge, refreshed while the chain lives. */
+export const FRENZY = {
+  triggerCombo: 5,
+  duration: 10, // seconds, refreshed while comboClock is alive
+  speed: 1.35, // swim speed multiplier
+  scoreMult: 2, // plain pearls only; golden and mega pearls stay flat
+  heartbeat: 0.8, // seconds between heartbeats while active
+};
+
+/** v4 THE TRENCH: a deep, dark bowl at the atoll's edge hiding three mega pearls. */
+export const TRENCH = {
+  centerRadius: 43, // from the atoll's centre to the trench's centre
+  radius: 13, // the trench's own radius
+  depth: 13, // how far the floor drops at the trench's centre
+  oxygenMult: 2, // oxygen drains this much faster inside
+  minBeacons: 4, // after this many beacons the compass points at a mega pearl
+  megas: 3,
+  megaScore: 300,
+  megaOxygen: 40,
+  megaGlow: 20,
+  clear: 2, // blocks of clearance carved around each mega pearl
+};
+
+/** v4 TIDE RUSH: every interval seconds, every buoyant placed block rises one cell at once. */
+export const TIDE = {
+  interval: 120,
+  bubbleWave: 2.6, // how far the particle wave spreads
+};
+
 /** How many oxygen vents, glow-crystal outcrops, pearls, crates, updrafts and beacons a world hides. */
 export const LIFE = {
   vents: 9, crystals: 26, beacons: 6, pearls: 10, goldenPearls: 3, crates: 4, updrafts: 3,
+  megaPearls: 3,
 };
